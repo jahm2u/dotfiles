@@ -19,17 +19,29 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 
 RUNNERS = ("mocha", "jest", "vitest")
 PREFIX = re.compile(r"^(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*|rtk|time|nice|command|exec|npx|pnpm exec|yarn)\s+)+")
-TEST_FILE = re.compile(r"(?:^|[\s=])[^\s-][^\s]*(?:\.(?:test|spec)\.[cm]?[jt]sx?|\.[cm]?[jt]sx?|/)(?:\s|$)")
+TEST_FILE = re.compile(r"[^\s-][^\s]*(?:\.(?:test|spec)\.[cm]?[jt]sx?|\.[cm]?[jt]sx?|/)")
 NPM_TEST = re.compile(r"^(?:npm|pnpm|yarn)\s+(?:run\s+)?(?:test(?:[:\w-]*)|t)(?:\s|$)")
 
 
 def segments(command: str) -> list[str]:
     return [s.strip() for s in re.split(r"&&|\|\||[;|\n]", command) if s.strip()]
+
+
+def names_files(args: str) -> bool:
+    """True when an argument, once the shell has removed its quotes, is a test file or a directory.
+    An agent REPL single-quotes every argument, so 'a.test.js' must count as a.test.js; a string
+    the shell could not parse (an unbalanced quote) names nothing."""
+    try:
+        tokens = shlex.split(args)
+    except ValueError:
+        return False
+    return any(TEST_FILE.fullmatch(tok.split("=", 1)[1] if tok.startswith("-") and "=" in tok else tok) for tok in tokens)
 
 
 def is_full_suite(segment: str) -> bool:
@@ -39,10 +51,10 @@ def is_full_suite(segment: str) -> bool:
         return True
     if NPM_TEST.match(seg):
         after = seg.split(" -- ", 1)[1] if " -- " in seg else ""
-        return not TEST_FILE.search(" " + after)
+        return not names_files(after)
     first = seg.split(" ", 1)
     if first[0] in RUNNERS:
-        return not TEST_FILE.search(" " + (first[1] if len(first) > 1 else ""))
+        return not names_files(first[1] if len(first) > 1 else "")
     return False
 
 
