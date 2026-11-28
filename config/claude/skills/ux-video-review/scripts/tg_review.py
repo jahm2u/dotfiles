@@ -244,13 +244,10 @@ def chat_kind(chat_id, group_id):
 def parse_duda_output(out):
     """Split the remote output into (dev group id or None, rows). The first line may be the
     GROUP_MARK line; the rest is psql -At's json_agg, which it splits over several lines."""
-    group_id, body = None, []
-    for line in (out or "").splitlines():
-        if line.startswith(GROUP_MARK):
-            v = line[len(GROUP_MARK):].strip().strip("'\"")
-            group_id = int(v) if re.fullmatch(r"-?\d+", v) else None
-        else:
-            body.append(line)
+    group_id, body = None, (out or "").splitlines()
+    if body and body[0].startswith(GROUP_MARK):
+        v = body.pop(0)[len(GROUP_MARK):].strip().strip("'\"")
+        group_id = int(v) if re.fullmatch(r"-?\d+", v) else None
     text = "\n".join(body).strip()
     return group_id, json.loads(text or "[]")
 
