@@ -69,8 +69,9 @@ emit() { printf '[watchdog] %s\n' "$*"; }
 # choice ("❯ 1. Yes") with the next or previous number beside it. Claude Code's permission
 # dialogs ("Do you want to proceed?"), the "Background work is running" exit dialog and
 # AskUserQuestion menus all render that way, boxed in │ or not. Only the bottom counts, so a
-# dialog's text printed higher up in tool output does not trip it, and a typed "❯ 1. fix it"
-# has no sibling option. Prints the question line (or the dialog's heading); exit 0 = a dialog.
+# dialog's text printed higher up in tool output does not trip it. Text typed into the input box
+# ("❯ 2. also rerun codex" under a printed "1." list) has the box's ─ rule below it, which no
+# dialog does, so it stays STALLED. Prints the question line (or the dialog's heading); exit 0 = a dialog.
 dialog_on_screen() { # screen-text
   printf '%s\n' "$1" | sed -e 's/│/ /g' -e 's/[[:space:]]*$//' | grep -v '^[[:space:]]*$' | tail -15 | awk '
     { t = $0; sub(/^[[:space:]]+/, "", t); txt[NR] = t }
@@ -80,6 +81,7 @@ dialog_on_screen() { # screen-text
       if (!c) exit 1
       s = txt[c]; sub(/^❯[[:space:]]*/, "", s)
       if (s !~ /^[0-9]+\.[[:space:]]/) exit 1
+      for (i = c + 1; i <= NR; i++) if (index(txt[i], "─") == 1) exit 1
       n = s + 0; ok = 0
       for (i = c + 1; i <= NR && i <= c + 8; i++) if (txt[i] ~ ("^" (n + 1) "\\.[[:space:]]")) ok = 1
       for (i = c - 1; i >= 1 && i >= c - 8; i--) if (n > 1 && txt[i] ~ ("^" (n - 1) "\\.[[:space:]]")) ok = 1
@@ -270,7 +272,7 @@ while :; do
         [ "$prev" = "PROMPT" ] || pn=0
         if [ "$pn" -eq 0 ] || [ $(( pn % 15 )) -eq 0 ]; then
           emit "$slug PROMPT -- ${held:0:120}"
-          emit "$slug        a dialog is waiting for a key; nothing happens until it is answered. peek.sh $slug, then approve.sh or ask the human."
+          emit "$slug        a dialog is waiting for a key; nothing happens until it is answered. peek.sh $slug first: approve.sh only answers a Yes/No permission prompt (Enter on an exit dialog stops its tasks); anything else, ask the human."
         fi
         echo PROMPT >"$sf.state"; echo $(( pn + 1 )) >"$sf.pcount"; echo 0 >"$sf.count" ;;
       STALE)

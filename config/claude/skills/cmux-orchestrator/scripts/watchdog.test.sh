@@ -87,6 +87,8 @@ check "e2e: ...worded [watchdog] <slug> PROMPT -- <question line>" "yes" \
 
 out=$(run bg-shell 1.5)
 check "e2e: a background shell with a fresh log stays silent" "" "$out"
+# Silence proves nothing unless a poll ran and judged the screen BUSY.
+check "e2e: ...and that silence is a poll that classified it BUSY" "BUSY" "$(cat "$CM/.watchdog/x.state" 2>/dev/null)"
 
 echo "watchdog.test.sh: $pass passed, $fail failed, $count cases"
 [ "$fail" -eq 0 ] && [ "$count" -gt 0 ]

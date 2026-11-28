@@ -1,0 +1,9 @@
+⏺ Two findings left:
+  1. lint warning in watchdog.sh
+  2. a missing test case
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 2. add the missing test case
+────────────────────────────────────────────────────────────────────────────────
+  Opus 5.5 | 18.4% | 40m
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

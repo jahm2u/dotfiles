@@ -18,4 +18,6 @@ ask-menu	10	-	PROMPT|Which base should the follow-up branch start from?	an AskUs
 unsubmitted	10	-	BUSY	unsubmitted text behind a background shell with a fresh log is BUSY as today
 unsubmitted	50	-	STALLED|node scripts/pr-watch.js 3567 --wait	unsubmitted text + old log is STALLED, not STALE
 typed-numbered	10	-	STALLED|1. fix it	a typed "1. fix it" with no sibling option is STALLED, not PROMPT
+typed-numbered-2	10	-	STALLED|2. add the missing test case	a typed "2. ..." under a printed "1." list is STALLED, not PROMPT
+typed-numbered-multi	10	-	STALLED|1. fix the lint warning	a typed two-line numbered answer in the input box is STALLED, not PROMPT
 dialog-in-scrollback	10	-	IDLE	a dialog printed in tool output above a bare prompt is not PROMPT
