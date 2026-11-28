@@ -103,6 +103,39 @@ bf_logline() { # slug phase msg
   echo "$(bf_now)|$2|$3" >> "$(bf_log_file "$1")"
 }
 
+# Give a worktree real node_modules folders: APFS clones (cp -c, copy-on-write) of the primary's.
+# Never a symlink: an `npm ci` through a link to the primary emptied or rewrote the PRIMARY's tree
+# and broke every other builder, about a dozen times (jahm2u/ajuda-brain issue 400).
+#   symlink in the worktree -> removed and cloned; real dir -> left alone;
+#   missing in the primary, or its parent dir missing in the worktree -> skipped.
+# A failed clone warns, removes the partial copy and leaves the path missing. Never returns
+# non-zero; BF_NM_CLONED holds how many were cloned.
+bf_clone_node_modules() { # root wt rel...
+  local root=$1 wt=$2 rel src dst s
+  shift 2
+  BF_NM_CLONED=0
+  for rel in "$@"; do
+    src="$root/$rel"; dst="$wt/$rel"
+    [ -d "$src" ] || continue
+    [ -d "$(dirname "$dst")" ] || continue
+    if [ -L "$dst" ]; then
+      rm "$dst"
+    elif [ -e "$dst" ]; then
+      continue
+    fi
+    s=$(date +%s)
+    rm -rf "$dst.cloning"
+    if cp -c -R "$src" "$dst.cloning" && mv "$dst.cloning" "$dst"; then
+      echo "cloned $rel ($(( $(date +%s) - s ))s)"
+      BF_NM_CLONED=$((BF_NM_CLONED + 1))
+    else
+      rm -rf "$dst.cloning"
+      echo "WARNING: could not clone $src into $dst; it stays missing (run npm ci there)" >&2
+    fi
+  done
+  return 0
+}
+
 bf_shared_snapshot() { # slug worktree root...
   local slug=$1 wt=$2 out; shift 2
   out="$(bf_ledger_dir)/$slug.shared"

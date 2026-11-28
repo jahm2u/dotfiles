@@ -8,7 +8,8 @@
 # watchdog DRIFT line: a builder restored by herdr with the wrong model, mode or route.
 #
 #   1. worktree at the SAME path as before (the transcript's project dir is keyed by it),
-#      recreated from the origin branch only when missing; node_modules symlinked as spawn.sh does
+#      recreated from the origin branch only when missing; node_modules cloned as spawn.sh does
+#      (an old symlink to the primary is replaced by a real APFS clone)
 #   2. ledger: the live <slug>.env if present, else archive/<slug>/ledger.env (+ builder.log),
 #      re-pointed at THIS orchestrator (BF_ORCH_PEER from ListAgents via $ORCH_PEER, workspace,
 #      surface); spec and deferred-work restored from the archive when missing
@@ -40,8 +41,8 @@ if [ ! -d "$WT" ]; then
   git -C "$ROOT" worktree add -q -B "$BRANCH" "$WT" "origin/$BRANCH"
   git -C "$WT" branch -q --set-upstream-to "origin/$BRANCH"
 fi
-[ -d "$ROOT/node_modules" ] && [ ! -e "$WT/node_modules" ] && ln -s "$ROOT/node_modules" "$WT/node_modules"
-[ -d "$ROOT/admin-app/node_modules" ] && [ ! -e "$WT/admin-app/node_modules" ] && ln -s "$ROOT/admin-app/node_modules" "$WT/admin-app/node_modules"
+# Clones as spawn.sh makes them; a pre-fix worktree's old symlinks are replaced too.
+bf_clone_node_modules "$ROOT" "$WT" node_modules admin-app/node_modules apps/caio-web/api/node_modules
 mkdir -p "$(dirname "$SPEC")"
 [ -f "$SPEC" ] || { [ -f "$ARCH/$(basename "$SPEC")" ] && cp "$ARCH/$(basename "$SPEC")" "$SPEC"; } || true
 DW="$(dirname "$SPEC")/deferred-work.local.md"

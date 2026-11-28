@@ -261,9 +261,13 @@ When pr-watch (`.js` or `.sh`) prints `CONVERGED` for the CURRENT head: `report.
 - **A rate limit kills your turn and you cannot report it** — `report.sh` never runs, so your orchestrator keeps seeing your last phase and reads it as progress. If you come back from a `(429) … Retry in Ns`, your FIRST action is `report.sh blocked "rate limited, back after <N>s, tree is <clean|dirty>"`. Check the tree before assuming work was lost: a 429 after a push loses nothing.
 - **Context: 60% is the ceiling, and the orchestrator enforces it.** It measures your transcript (`ctx.sh`) and, at 60%, sends `[orchestrator] Context rotation: ...`. When it does, do exactly that: finish only the step in hand, commit WIP locally (push only if the orchestrator says so), run the `handoff` skill **without its interview** (open decisions become next steps with your recommendation) to `_bmad/handoff/HANDOFF-latest.md` (never `git add` it), reply with the single word `CHECKPOINTED`, and stop. You will be `/clear`ed and reseeded from that file, and you stay `/cmux-builder` with the same `BF_*` environment. If you notice you are past 60% before it asks, do the same unprompted and `report.sh blocked "context at N%, handoff written, CHECKPOINTED"`. Never start a new round of work above 60%.
 - If something contradicts the spec (the bug is not where Intent says, the approach cannot work), that is a `question` with your evidence in one line. Do not silently do something else.
-- **Your `node_modules` is a SYMLINK into the primary checkout** (spawn.sh links it so tests run without an install). Any `npm install` through it rewrites the PRIMARY's tree: on 2026-10-05 one `npm install --no-save` re-resolved zod 3 -> 4 and dropped the MCP SDK for every session on the machine. Before adding or changing a dependency, replace the link with your own tree (`rm node_modules && npm ci`), then `npm install --save-dev <pkg>` so `package.json` and the lockfile carry it. Never `--no-save`.
-  **Metro/Expo (or any bundler that only sees the project) cannot follow the link** and fails
-  with "Unable to resolve module" for installed packages: run `scripts/real-node-modules.sh` first
-  (APFS clones of every node_modules, ~1 min), then start the bundler with `--clear`. Never link
-  an app's `node_modules` (e.g. `apps/duda-mobile/node_modules`) by hand.
+- **Your `node_modules` is a real APFS clone of the primary's**, not a link: spawn.sh (and resume.sh)
+  clone `node_modules`, `admin-app/node_modules` and `apps/caio-web/api/node_modules` with `cp -c`,
+  so they share disk blocks until written. `npm ci` or `npm install` in the worktree only changes
+  your copy; the primary and other builders are untouched. To add or change a dependency,
+  `npm install --save-dev <pkg>` so `package.json` and the lockfile carry it. Never `--no-save`.
+  **Other apps' `node_modules` (e.g. `apps/duda-mobile`, which Metro/Expo needs) are not cloned at
+  spawn**: run `scripts/real-node-modules.sh` first (clones every node_modules the primary has and
+  replaces any leftover symlink in a pre-fix worktree), then start the bundler with `--clear`.
+  Never link an app's `node_modules` into the primary by hand.
 - **`.git/info/exclude` is shared by every worktree of the repo.** Do not add `_bmad-output/` or anything else to it to get a clean tree for Codex; it hid tracked work in other worktrees twice in one night. Commit what belongs, delete what does not, and leave the rest untracked.
