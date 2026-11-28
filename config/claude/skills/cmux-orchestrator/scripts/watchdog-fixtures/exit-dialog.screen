@@ -1,0 +1,15 @@
+⏺ PR 50 merged. Reported done to the orchestrator.
+
+❯ /exit
+
+   Background work is running
+   The following will stop when you exit:
+
+   scheduled task · 17 8-21 * * 1-5 · Bug bounty interim pulse (chief-of-staff covers u…
+   scheduled task · Runs once in 1d · WED 07/10 Dev HQ prep: re-open the Dev HQ prep or…
+
+   ❯ 1. Exit and stop tasks
+     2. Move to background and exit
+     3. Stay
+
+   Enter to confirm · Esc to cancel
