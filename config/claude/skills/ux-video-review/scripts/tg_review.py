@@ -75,9 +75,10 @@ def tagged(text, tag):
     return f"[{tag}] {text}" if tag else text
 
 
-DUDA_SEND = r'''
-set -eu
-val() { sed -nE "s/^$1=['\"]?([^'\"]*)['\"]?\$/\1/p" /opt/duda/.env | tail -1; }
+# Reads one key from /opt/duda/.env without sourcing it (sourcing executes unquoted values).
+DUDA_VAL = r'''val() { sed -nE "s/^$1=['\"]?([^'\"]*)['\"]?\$/\1/p" /opt/duda/.env | tail -1; }'''
+
+DUDA_SEND = "\nset -eu\n" + DUDA_VAL + r'''
 TELEGRAM_BOT_TOKEN=$(val TELEGRAM_BOT_TOKEN)
 # group = the ajudaduda dev Telegram group (Jeff 2026-10-18: his channel now); dm = his bot DM
 if [ "${4:-group}" = dm ]; then CHAT=$(val TELEGRAM_ADMIN_ID); else CHAT=$(val OPS_ALERT_CHAT_ID); fi
@@ -219,23 +220,72 @@ def fetch_since(since):
     return json.loads(p.stdout or "[]")
 
 
+GROUP_MARK = "DUDA_GROUP_ID="
+# Prints only the OPS_ALERT_CHAT_ID line's value, behind a marker; the rest of .env never leaves CT 205.
+DUDA_GROUP_SH = DUDA_VAL + f'''
+echo "{GROUP_MARK}$(val OPS_ALERT_CHAT_ID 2>/dev/null)"
+'''
+
+
+def chat_kind(chat_id, group_id):
+    """review_replies.chat_id -> "group" | "dm" | "other", or None for a null chat_id.
+    DM rows are stored as chat_id 0 (ajudaduda migration 0044), so 0 or positive is "dm".
+    "group" only for the dev group itself: today that matches the bot, which stores a group row
+    only when chat.id === OPS_ALERT_CHAT_ID (ajudaduda src/services/review-replies.ts:175-178).
+    An unknown group id (None) never yields "group": fail closed."""
+    if chat_id is None:
+        return None
+    chat_id = int(chat_id)
+    if chat_id >= 0:
+        return "dm"
+    return "group" if group_id is not None and chat_id == group_id else "other"
+
+
+def parse_duda_output(out):
+    """Split the remote output into (dev group id or None, rows). The first line may be the
+    GROUP_MARK line; the rest is psql -At's json_agg, which it splits over several lines."""
+    group_id, body = None, []
+    for line in (out or "").splitlines():
+        if line.startswith(GROUP_MARK):
+            v = line[len(GROUP_MARK):].strip().strip("'\"")
+            group_id = int(v) if re.fullmatch(r"-?\d+", v) else None
+        else:
+            body.append(line)
+    text = "\n".join(body).strip()
+    return group_id, json.loads(text or "[]")
+
+
+def annotate_chat(rows, group_id):
+    """Add `chat` to each row with a non-null chat_id; every other key stays as it was."""
+    for r in rows:
+        kind = chat_kind(r.get("chat_id"), group_id)
+        if kind is not None:
+            r["chat"] = kind
+    return rows
+
+
 def fetch_since_duda(since):
     """Jeff's replies in the ajudaduda dev group (and his Duda DM). The Duda bot saves every one
     into prod Postgres `review_replies` (#414/#478); BabaFlow's message_cache never sees them.
-    Read-only, over ssh to CT 206 (duda-pg). The SQL travels base64 so no quoting can break it."""
+    Read-only, over ssh to CT 206 (duda-pg). The SQL travels base64 so no quoting can break it.
+    The same ssh call first reads the dev group's id from CT 205 (only that one .env line), so
+    each row can say which chat it came from."""
     sql = ("SELECT coalesce(json_agg(r ORDER BY r.created_at), '[]') FROM ("
            "SELECT id, to_char(received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, "
-           "text AS message_text, tag, replied_to_message_id, media_kind, sender_first_name, sender_telegram_id FROM review_replies "
+           "text AS message_text, tag, replied_to_message_id, media_kind, sender_first_name, sender_telegram_id, chat_id "
+           "FROM review_replies "
            f"WHERE received_at > {json.dumps(since).replace(chr(34), chr(39))}::timestamptz) r")
     b64 = base64.b64encode(sql.encode()).decode()
-    remote = (f"pct exec 206 -- su postgres -s /bin/sh -c "
+    gb64 = base64.b64encode(DUDA_GROUP_SH.encode()).decode()
+    remote = (f"pct exec 205 -- sh -c \"$(echo {gb64} | base64 -d)\" 2>/dev/null; "
+              f"pct exec 206 -- su postgres -s /bin/sh -c "
               f"'cd /tmp && echo {b64} | base64 -d | psql -v ON_ERROR_STOP=1 -d duda -At'")
     p = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "mox", remote],
                        capture_output=True, text=True, timeout=60)
     if p.returncode != 0:
         sys.exit(f"duda reply fetch failed: {(p.stderr or p.stdout).strip()[:200]}")
-    out = (p.stdout or "").strip()  # psql -At splits json_agg's array over several lines
-    return json.loads(out or "[]")
+    group_id, rows = parse_duda_output(p.stdout)
+    return annotate_chat(rows, group_id)
 
 
 SENT_RE = re.compile(r"^\S+ -> #(\d+) (?:\[video [^\]]*\] )?(?:\[([^\]]+)\])?")
@@ -282,7 +332,8 @@ def cmd_replies(a):
         who = ""
         if a.via == "duda":
             who = f"{r.get('sender_first_name') or '?'}: "
-            extra += f" [row {r['id']}, tag {r.get('tag') or '-'}, reply to #{r.get('replied_to_message_id') or '-'}]"
+            chat = f", chat {r['chat']}" if r.get("chat") else ""
+            extra += f" [row {r['id']}, tag {r.get('tag') or '-'}, reply to #{r.get('replied_to_message_id') or '-'}{chat}]"
             if r.get("media_kind"): extra += f" ({r['media_kind']} attached: tg_review.py media {r['id']})"
         else:
             extra += reply_suffix(r, tags)
