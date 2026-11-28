@@ -280,7 +280,8 @@ def fetch_since_duda(since):
     p = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "mox", remote],
                        capture_output=True, text=True, timeout=60)
     if p.returncode != 0:
-        sys.exit(f"duda reply fetch failed: {(p.stderr or p.stdout).strip()[:200]}")
+        out = re.sub(rf"^{GROUP_MARK}.*\n?", "", p.stdout or "", flags=re.M)  # never print the group id
+        sys.exit(f"duda reply fetch failed: {(p.stderr or out).strip()[:200]}")
     group_id, rows = parse_duda_output(p.stdout)
     return annotate_chat(rows, group_id)
 

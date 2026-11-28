@@ -97,6 +97,13 @@ class FetchSinceDuda(unittest.TestCase):
         self.assertNotIn(". /opt/duda/.env", decoded)
         self.assertNotIn("cat /opt/duda/.env", decoded)
 
+    def test_failure_message_never_prints_group_id(self):
+        with fake_run(f"DUDA_GROUP_ID={GROUP}\npsql: connection refused\n", returncode=2):
+            with self.assertRaises(SystemExit) as e:
+                tg_review.fetch_since_duda("2026-11-28T00:00:00Z")
+        self.assertIn("connection refused", str(e.exception))
+        self.assertNotIn(str(GROUP), str(e.exception))
+
     def test_empty_result(self):
         with fake_run(f"DUDA_GROUP_ID={GROUP}\n[]\n"):
             self.assertEqual(tg_review.fetch_since_duda("2026-11-28T00:00:00Z"), [])
