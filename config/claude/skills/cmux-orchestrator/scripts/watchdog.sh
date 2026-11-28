@@ -35,8 +35,12 @@
 #   NOCLAUDE pane readable, no claude in the      -> emitted on the 2nd poll, every 10th after.
 #            worktree (failed restore, exited)        Replaces IDLE for that builder.
 #
-# Reads only. It never types into a builder -- deciding what to say is the orchestrator's
-# job, and a watchdog that "helpfully" pressed Enter would resubmit stale text blind.
+#   ROTATION rotate.sh auto did something:           -> emitted when it happens.
+#            ASKED / ROTATED / STUCK / FAILED
+#
+# Reads only, with ONE exception: context rotation through rotate.sh auto (BF_CTX_AUTO=0
+# turns it off). Otherwise deciding what to say is the orchestrator's job, and a watchdog
+# that "helpfully" pressed Enter would resubmit stale text blind.
 #
 # NOTE ON cmux FLAGS: reads via `$(bf_target)` expansion are fine and are what peek.sh
 # already does. The Rule 22 variable-expansion trap applies to `send`/`send-key`, which
@@ -135,6 +139,15 @@ while :; do
     # meter (2026-11-11: one reached 97% still taking work), so the orchestrator rotates it.
     # Emitted when it first crosses BF_CTX_ROTATE (default 60), then every 5th poll while it
     # stays over, and every poll at BF_CTX_HARD (default 80).
+    # AUTO ROTATION (BF_CTX_AUTO, default on; Jeff 2026-11-28): every poll, rotate.sh auto asks
+    # a builder past BF_CTX_ROTATE_TOKENS (400k) for its handoff and, once it has answered
+    # CHECKPOINTED and gone idle, /clears it and reseeds it. This is the one place the watchdog
+    # types into a builder, and only through rotate.sh's own guards (fresh handoff, idle, word on
+    # screen). BF_CTX_AUTO=0 restores report-only.
+    if [ -n "${BF_WORKTREE:-}" ] && [ "${BF_CTX_AUTO:-1}" != 0 ]; then
+      rot="$(cd "$dir/../../.." 2>/dev/null && "$HERE/rotate.sh" "$slug" auto 2>/dev/null)"
+      [ -n "$rot" ] && emit "$slug ROTATION $rot"
+    fi
     if [ -n "${BF_WORKTREE:-}" ]; then
       ctx="$("$HERE/ctx.sh" --path "$BF_WORKTREE" --model "${BF_MODEL:-opus[1m]}" 2>/dev/null | awk '{print $2}')"
       cprev="$(cat "$sf.ctx" 2>/dev/null || echo 0)"

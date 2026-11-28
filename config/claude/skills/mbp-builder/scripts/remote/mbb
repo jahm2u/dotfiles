@@ -218,6 +218,86 @@ cmd_close() {
   echo "left: wt=$([ -e "$wt" ] && echo yes || echo no) branch=$(git -C "$clone" rev-parse -q --verify "refs/heads/$branch" >/dev/null && echo yes || echo no) agent=$(hd agent list | grep -c "\"name\":\"$agent\"" || true)"
 }
 
+# rotate-due: one pass of the automatic context rotation (Jeff 2026-11-28), run every 5 min by the
+# com.mbpbuilder.rotate LaunchAgent (install-rotator). On 2026-11-27 MBP builders averaged 350-460k
+# tokens of context per turn, peaking at 705k, because the 60% rule in SKILL.md needs an orchestrator
+# to act and none did. Per b-* agent:
+#   over ROTATE_AT tokens, no ask yet  -> ask for a handoff (no interview, no commit), reply CHECKPOINTED
+#   asked, handoff fresh (>400 B), idle with CHECKPOINTED on screen -> /clear, rename, reseed
+#   asked 45 min ago and still not finishable -> logged once as STUCK
+# Every action is a line in ~/builders/rotate.log. The reseeded builder tells its orchestrator itself.
+ROTATE_AT=${MBB_ROTATE_AT:-400000}
+ROT="$LEDGER/.rotate"
+
+tok_of() { # cwd -> context tokens of the newest main-thread turn, or empty
+  [ -x "$B/bin/ctx.sh" ] || return 0
+  "$B/bin/ctx.sh" --path "$1" --model claude-opus-5-5 2>/dev/null | awk '{print $3}'
+}
+tr_of() { "$B/bin/ctx.sh" --path "$1" --model claude-opus-5-5 2>/dev/null | awk '{print $5}'; }
+rlog() { echo "$(date -u +%FT%TZ) $*" >>"$B/rotate.log"; echo "$*"; }
+mtime() { stat -f %m "$1" 2>/dev/null || echo 0; }
+
+rotate_one() {
+  local agent=$1 status=$2 pane=$3 cwd=$4 slug tok asked mark ho keep oldtr tr
+  slug=${agent#b-}; mark="$ROT/$slug.asked"; ho="$cwd/_bmad/handoff/HANDOFF-latest.md"
+  asked=$(cat "$mark" 2>/dev/null || echo 0)
+  if [ "$asked" -eq 0 ]; then
+    tok=$(tok_of "$cwd"); case "$tok" in ''|*[!0-9]*) return 0 ;; esac
+    [ "$tok" -ge "$ROTATE_AT" ] || return 0
+    case "$status" in idle|done|working) ;; *) return 0 ;; esac
+    date +%s >"$mark"
+    hd agent prompt "$agent" "[rotator] Context rotation: you are at $((tok / 1000))k tokens of context. Finish only the step in hand (commit WIP locally if the tree is dirty; do NOT push unless your orchestrator said so -- a push restarts CI on your PR), then write your handoff with the handoff skill and SKIP its interview: no questions, record open decisions as next steps with your recommendation. It must name your brief, the branch, the head sha, the PR if any, what is done, what is next, and anything you were waiting on. Write it to $ho (only that file counts, and only if written after this message) and do NOT git add or commit it. Then reply with the single word CHECKPOINTED and stop. You will be /cleared and reseeded from it." >/dev/null \
+      && rlog "ASKED $slug at $((tok / 1000))k"
+    return 0
+  fi
+  if [ -f "$ho" ] && [ "$(mtime "$ho")" -gt "$asked" ] && [ "$(wc -c <"$ho")" -gt 400 ] \
+     && { [ "$status" = idle ] || [ "$status" = done ]; } \
+     && hd agent read "$agent" --source recent --lines 30 2>/dev/null | grep -q CHECKPOINTED; then
+    oldtr=$(tr_of "$cwd"); tok=$(tok_of "$cwd")
+    mkdir -p "$B/briefs/$slug"; keep="$B/briefs/$slug/handoff-$(date +%Y%m%dT%H%M%S).md"; cp "$ho" "$keep"
+    hd agent prompt "$agent" "/clear" >/dev/null
+    sleep 3
+    # /clear drops the herdr agent name (2026-11-11); everything else addresses b-<slug>.
+    ( cmd_rename "$pane" "$agent" ) >/dev/null 2>&1 || { rlog "FAILED $slug: could not rename $pane back to $agent after /clear"; rm -f "$mark"; return 0; }
+    hd agent prompt "$agent" "[rotator] You were rotated at a context ceiling (${tok:-?} tokens). You are still builder $agent. Read $keep (a copy of your handoff) and your brief in ~/builders/briefs/$slug/ first, then continue from the handoff's next steps. Tell your orchestrator, through tell-mini as usual, one line: rotated at $(( ${tok:-0} / 1000 ))k, resuming from the handoff." >/dev/null
+    for _ in $(seq 1 30); do sleep 2; tr=$(tr_of "$cwd"); [ -n "$tr" ] && [ "$tr" != "$oldtr" ] && break; done
+    rm -f "$mark" "$mark.stuck"
+    if [ "$tr" = "$oldtr" ]; then rlog "FAILED $slug: /clear sent but the transcript did not change; check the pane"
+    else rlog "ROTATED $slug: $(( ${tok:-0} / 1000 ))k -> new transcript, reseeded from $keep"; fi
+    return 0
+  fi
+  if [ $(( $(date +%s) - asked )) -ge 2700 ] && [ ! -f "$mark.stuck" ]; then
+    touch "$mark.stuck"; rlog "STUCK $slug: asked $(( ($(date +%s) - asked) / 60 )) min ago, no fresh handoff + CHECKPOINTED + idle yet"
+  fi
+}
+
+cmd_rotate_due() {
+  mkdir -p "$ROT"
+  # No lock: launchd never starts a job while its previous run is still going.
+  cmd_list | while IFS=$'\t' read -r agent status pane cwd; do
+    [ -n "$agent" ] && [ -d "$cwd" ] || continue
+    rotate_one "$agent" "$status" "$pane" "$cwd" </dev/null || true
+  done
+}
+
+cmd_install_rotator() {
+  local plist="$HOME/Library/LaunchAgents/com.mbpbuilder.rotate.plist"
+  cat >"$plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.mbpbuilder.rotate</string>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$B/bin/mbb</string><string>rotate-due</string></array>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$HOME/.npm-global/bin</string></dict>
+  <key>StartInterval</key><integer>300</integer>
+  <key>StandardOutPath</key><string>$B/rotate.launchd.log</string>
+  <key>StandardErrorPath</key><string>$B/rotate.launchd.log</string>
+</dict></plist>
+PLIST
+  launchctl bootout "gui/$(id -u)/com.mbpbuilder.rotate" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$plist" && echo "rotator=loaded every 300s"
+}
+
 sub=${1:?usage: mbb <sub> ...}; shift
 case "$sub" in
   mem) cmd_mem ;;
@@ -238,6 +318,8 @@ case "$sub" in
   list) cmd_list ;;
   close-check) cmd_close_check "$@" ;;
   close) cmd_close "$@" ;;
+  rotate-due) cmd_rotate_due ;;
+  install-rotator) cmd_install_rotator ;;
   ledger) cat "$LEDGER/$1.env" ;;
   ledger-set) slug=$1; shift; for kv in "$@"; do k=${kv%%=*}; touch "$LEDGER/$slug.env"; grep -v "^$k=" "$LEDGER/$slug.env" > "$LEDGER/$slug.env.tmp" || true; echo "$kv" >> "$LEDGER/$slug.env.tmp"; mv "$LEDGER/$slug.env.tmp" "$LEDGER/$slug.env"; done; echo "ledger=$LEDGER/$slug.env" ;;
   *) die "unknown subcommand $sub" ;;

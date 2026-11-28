@@ -76,7 +76,16 @@ since reports are typed into its tab.
    - `scripts/peek.sh <slug> [lines]` reads the pane;
    - `scripts/ls.sh` lists every `b-*` agent with its status;
    - `herdr --remote mbp --session builders` attaches live.
-5. **Rotate it at 60% context. No exceptions.** `scripts/ctx.sh [slug...]` reads each builder's transcript on the
+5. **Rotation is automatic at 400k tokens (Jeff, 2026-11-28).** The `com.mbpbuilder.rotate` LaunchAgent on the MBP
+   runs `mbb rotate-due` every 5 min. Over 400k (`MBB_ROTATE_AT`) it sends the handoff ask below by itself, then
+   `/clear`, rename and reseed once the builder is idle on `CHECKPOINTED` with a fresh handoff over 400 bytes. The
+   reseeded builder tells you through tell-mini. Every action is a line in `~/builders/rotate.log` on the MBP:
+   act on `STUCK` (asked 45 min ago, not finishable) and `FAILED` (rename failed, or the transcript didn't change).
+   Why: on 2026-11-27 MBP builders averaged 350-460k tokens per turn, peaking at 705k, and nobody ran the manual
+   steps. `launch.sh` installs the helper (`install_remote` pushes mbb and ctx.sh); load the agent once with
+   `ssh mbp '~/builders/bin/mbb install-rotator'`. Tests: `scripts/rotate.test.sh` (8 cases).
+   The manual procedure below still applies to anything the rotator reports STUCK or FAILED.
+   **Rotate by hand at 60% context.** `scripts/ctx.sh [slug...]` reads each builder's transcript on the
    MBP and prints `<slug> <pct> <tokens> <window>`. Run it before you send any builder new work and whenever you
    `peek.sh`. Its percent matches Claude Code's own meter. On 2026-11-11 `b-1235-support-inbox` hit 97% and
    `b-1234-ops-foundation` was past 100% of the meter, both still being handed work. At 60%:

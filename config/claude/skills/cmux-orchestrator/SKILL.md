@@ -223,9 +223,17 @@ A builder deep in a task does not watch its own meter, so the limit is enforced 
   of its last main-thread turn) and prints `<slug> <pct> <tokens> <window>`. Check it before you
   hand any builder a new task, and every time you `peek.sh`. MBP builders:
   `~/.claude/skills/mbp-builder/scripts/ctx.sh`.
+- **Automatic (since 2026-11-28, Jeff's call):** the armed watchdog runs `rotate.sh <slug> auto`
+  every poll. Past **400k tokens** (`BF_CTX_ROTATE_TOKENS`) it does step 1 below by itself, then
+  step 2 once the builder has answered, and emits `ROTATION ASKED|ROTATED|STUCK|FAILED`. You act
+  only on `STUCK` (asked 45 min ago, still not finishable) and `FAILED` (`/clear` sent, transcript
+  unchanged): `peek.sh` and finish it by hand. Why: on 2026-11-27 builders averaged 350-460k
+  tokens of context on every turn and peaked at 705k, because nobody acted on `CONTEXT` lines.
+  This only runs while a watchdog is armed, so arm one for every builder. `BF_CTX_AUTO=0` turns
+  it off. Tests: `scripts/rotate.test.sh` (8 cases).
 - **Push:** the watchdog emits `CONTEXT <slug> N%` on crossing **60%** (`BF_CTX_ROTATE`), every
   5th poll while it stays over, and every poll past **80%** (`BF_CTX_HARD`).
-- **Act on every `CONTEXT` event, the same turn:**
+- **By hand** (auto off, or after `STUCK`/`FAILED`):
   1. `scripts/rotate.sh <slug> ask`: the builder finishes only the step in hand, commits WIP
      **locally** (no push unless you say so: a push restarts CI on its PR), writes
      `_bmad/handoff/HANDOFF-latest.md` with the handoff skill **without its interview** and
