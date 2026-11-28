@@ -1,0 +1,23 @@
+# screen<TAB>log-age-min (- = no log)<TAB>stale-min (- = default 45)<TAB>expected classify output<TAB>case name
+live-turn	50	-	BUSY	live turn + 50-min-old log is BUSY (silent)
+bg-shell	50	-	STALE|50	background shell + 50-min-old log is STALE (issue 401)
+bg-shell	10	-	BUSY	background shell + 10-min-old log is BUSY
+bg-shell	45	-	BUSY	background shell at exactly the threshold is still BUSY
+bg-shell	-	-	BUSY	background shell with no log is BUSY, never STALE
+bg-shell	50	60	BUSY	--stale-minutes 60 keeps a 50-min-old log BUSY
+bare-prompt	50	-	STALE|50	bare prompt + 50-min-old log is STALE
+bare-prompt	10	-	IDLE	bare prompt + fresh log is IDLE as today
+bare-prompt	-	-	IDLE	bare prompt with no log is IDLE, never STALE
+done-line	50	-	STALE|50	a finished turn ("done") + 50-min-old log is STALE
+permission-dialog	10	-	PROMPT|Do you want to proceed?	a permission dialog is PROMPT
+permission-dialog	50	-	PROMPT|Do you want to proceed?	PROMPT beats STALE
+edit-dialog-boxed	10	-	PROMPT|Do you want to make this edit to watchdog.sh?	a boxed edit dialog is PROMPT
+exit-dialog	10	-	PROMPT|Background work is running	the exit dialog is PROMPT
+exit-dialog-narrow	10	-	PROMPT|Background work is running	the narrow exit dialog is PROMPT
+ask-menu	10	-	PROMPT|Which base should the follow-up branch start from?	an AskUserQuestion menu with the cursor on 2 is PROMPT
+unsubmitted	10	-	BUSY	unsubmitted text behind a background shell with a fresh log is BUSY as today
+unsubmitted	50	-	STALLED|node scripts/pr-watch.js 3567 --wait	unsubmitted text + old log is STALLED, not STALE
+typed-numbered	10	-	STALLED|1. fix it	a typed "1. fix it" with no sibling option is STALLED, not PROMPT
+typed-numbered-2	10	-	STALLED|2. add the missing test case	a typed "2. ..." under a printed "1." list is STALLED, not PROMPT
+typed-numbered-multi	10	-	STALLED|1. fix the lint warning	a typed two-line numbered answer in the input box is STALLED, not PROMPT
+dialog-in-scrollback	10	-	IDLE	a dialog printed in tool output above a bare prompt is not PROMPT

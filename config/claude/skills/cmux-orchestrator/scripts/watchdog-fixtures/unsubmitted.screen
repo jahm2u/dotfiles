@@ -1,0 +1,7 @@
+⏺ Waiting for the review round.
+
+────────────────────────────────────────────────────────────────────────────────
+❯ node scripts/pr-watch.js 3567 --wait
+────────────────────────────────────────────────────────────────────────────────
+  Opus 5.5 | 33.0% | 1hr 10m
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · 1 shell

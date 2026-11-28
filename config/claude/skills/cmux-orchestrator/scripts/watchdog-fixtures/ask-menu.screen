@@ -1,0 +1,14 @@
+⏺ User answered nothing yet.
+
+────────────────────────────────────────────────────────────────────────────────
+ ☐ Merge
+
+Which base should the follow-up branch start from?
+
+  1. origin/main
+     The default; what every builder branches from.
+❯ 2. feat/brain-401-watchdog-stale
+     Stack it on this PR.
+  3. Type something.
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

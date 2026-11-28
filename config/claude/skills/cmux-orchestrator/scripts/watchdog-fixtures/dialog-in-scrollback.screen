@@ -1,0 +1,18 @@
+⏺ Read(approve.sh) shows the dialog it answers:
+   Do you want to proceed?
+   ❯ 1. Yes
+     2. No
+   It presses Enter, or 2 then Enter.
+   That is all it does.
+   It logs what it answered.
+   Then it reads the screen back.
+   And reports the builder state.
+   Nothing else.
+   One more line.
+   And another.
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  Opus 5.5 | 12.0% | 20m
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
