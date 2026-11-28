@@ -51,6 +51,19 @@ def load_now() -> float:
     return float(raw) if raw else os.getloadavg()[0]
 
 
+SUITE_PROC = re.compile(
+    r"^(?:\S*/)?(?:(?:node|bash|sh)\s+(?:--?[\w=.-]+\s+)*)?\S*node_modules/(?:\.bin/)?(?:mocha|jest|vitest)(?:/bin/[\w.-]+)?(?:\s|$)"
+)
+WORKER = re.compile(r"processChild|jest-worker|--type=worker|/workers?/")
+
+
+def is_suite_process(cmd: str) -> bool:
+    """True when the process IS a test runner: the runner path is the program, or the script an
+    interpreter was given. A shell whose -c text merely mentions the path is not one (found live
+    2026-11-28: one fake mocha counted as two, the second being its own wrapper zsh)."""
+    return bool(SUITE_PROC.match(cmd)) and not WORKER.search(cmd)
+
+
 def suites_running() -> list[str]:
     raw = os.environ.get("SUITE_GUARD_RUNNING")
     if raw is not None:
@@ -62,10 +75,9 @@ def suites_running() -> list[str]:
         if len(parts) < 3:
             continue
         cmd = parts[2]
-        if re.search(r"node_modules/(?:\.bin/)?(?:mocha|jest|vitest)(?:/bin/[\w.-]+)?(?:\s|$)", cmd) and "suite-load-guard" not in cmd:
-            # one line per suite, not per worker: workers carry the parent's runner path too
-            if not re.search(r"processChild|jest-worker|--type=worker|/workers?/", cmd):
-                found.append(f"pid {parts[0]} up {parts[1]}: {cmd[:90]}")
+        # one line per suite, not per worker: workers carry the parent's runner path too
+        if is_suite_process(cmd):
+            found.append(f"pid {parts[0]} up {parts[1]}: {cmd[:90]}")
     return found
 
 

@@ -33,7 +33,25 @@ check "npm test -- file"                allow 30 "x" "npm test -- tests/unit/che
 check "git status"                      allow 30 "x" "git status"
 check "grep for npm test"               allow 30 "x" "grep -rn 'npm test' docs/"
 check "echo mentions mocha"             allow 30 "x" "echo run mocha later"
+# which processes count as a running suite
+proc() { # proc <name> yes|no <process command line>
+  got=$(python3 - "$H" "$3" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("g", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+print("yes" if m.is_suite_process(sys.argv[2]) else "no")
+PY
+)
+  [ "$got" = "$2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: $1 (wanted $2, got $got)"; }
+}
+proc "node running mocha"            yes "node /w/node_modules/.bin/mocha --exit test"
+proc "node with a flag, jest bin"    yes "/opt/homebrew/bin/node --max-old-space-size=4096 /w/node_modules/jest/bin/jest.js --ci"
+proc "runner as the program"         yes "/w/node_modules/.bin/vitest run"
+proc "bash wrapper script"           yes "/bin/bash /w/node_modules/.bin/mocha"
+proc "shell -c that mentions it"     no  "/bin/zsh -c source /x/snapshot.sh 2>/dev/null; /w/node_modules/.bin/mocha"
+proc "grep for it"                   no  "grep -rn node_modules/.bin/mocha ."
+proc "jest worker"                   no  "node /w/node_modules/jest-worker/build/workers/processChild.js"
+proc "an editor on a mocha file"     no  "vim /w/node_modules/mocha/README.md"
 # fail open: garbage on stdin allows and exits 0
 out=$(printf 'not json' | python3 "$H" 2>/dev/null); rc=$?; [ -z "$out" ] && [ "$rc" = 0 ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: bad stdin must fail open"; }
 echo "suite-load-guard: $pass passed, $fail failed"
-[ "$fail" = 0 ] && [ "$pass" -ge 18 ]
+[ "$fail" = 0 ] && [ "$pass" -ge 26 ]
