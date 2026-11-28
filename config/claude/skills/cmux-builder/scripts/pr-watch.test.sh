@@ -6,7 +6,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 FIXTURE="$HERE/pr-watch-runs.fixture.json"
 WATCH="${PR_WATCH_SH:-$HERE/pr-watch.sh}"
-FIXTURE_SHA256=5b7dd3e77ee87022f75041b49e7986e599623d847456212c2837078c7655d7be
+FIXTURE_SHA256=f761dde5bd91b19c2cdc828b0e7457890ad523268204864048bc0b27baeda9e9
 
 got_sha=$(shasum -a 256 "$FIXTURE" | cut -d' ' -f1)
 if [ "$got_sha" != "$FIXTURE_SHA256" ]; then

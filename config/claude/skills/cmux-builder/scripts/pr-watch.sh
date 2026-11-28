@@ -9,8 +9,7 @@
 #      every run for the head sha has finished, and the latest run of each workflow (per workflow and event) is judged (a cancelled run never outranks a non-cancelled one; BabaFlow#4764, #5621):
 #      a run queued with no jobs yet is pending, a finished one with no jobs that did not
 #      succeed is failing, a finished one with jobs is decided by its jobs (jahm2u/BabaFlow#4746).
-#      "Performance budget" is advisory, as in BabaFlow's pr-watch.js; both share one fixture. So is
-#      every job and run of the "Performance budget" workflow, whatever it concluded (BabaFlow#5640).
+#      No check is advisory, as in BabaFlow's pr-watch.js; both share one fixture (BabaFlow#5662).
 #      Each --require-workflow NAME (repeatable; or PR_WATCH_REQUIRE_WORKFLOWS="A,B") must have a
 #      check that concluded SUCCESS on the head, or it is WAITING: guard workflows alone are not
 #      green (BabaFlow#5640). Default none, so other repos are unaffected; BabaFlow's is "CI/CD Pipeline".
@@ -66,19 +65,15 @@ lh, lb = os.environ.get("LOCAL_HEAD", ""), os.environ.get("LOCAL_BRANCH", "")
 if lh and lb and lb == pr.get("headRefName") and lh != head:
     print(f"WAITING PR head {head[:8]} is not the local HEAD {lh[:8]}: push not seen yet, or unpushed commits"); sys.exit(2)
 
-ADVISORY = {"Performance budget"}
-ADVISORY_WORKFLOWS = {"Performance budget"}
-def is_advisory(name, workflow): return name in ADVISORY or (workflow or "") in ADVISORY_WORKFLOWS
-pending = [c["name"] for c in checks if c.get("bucket") == "pending" and not is_advisory(c["name"], c.get("workflow"))]
+pending = [c["name"] for c in checks if c.get("bucket") == "pending"]
 # gh pr checks can omit runs still QUEUED behind the runner backlog (#535 merged with its gate
 # unrun, 2026-10-19). The rollup lists them, so anything there without a conclusion is pending too.
 for r in pr.get("statusCheckRollup") or []:
     name = r.get("name") or r.get("context") or "?"
     unfinished = (r.get("__typename") == "StatusContext" and r.get("state") in ("PENDING", "EXPECTED")) or \
                  (r.get("__typename") != "StatusContext" and r.get("status") != "COMPLETED")
-    if unfinished and not is_advisory(name, r.get("workflowName")) and name not in pending: pending.append(name)
-advisory = [c["name"] for c in checks if c.get("bucket") in ("fail", "cancel") and is_advisory(c["name"], c.get("workflow"))]
-failing = [c["name"] for c in checks if c.get("bucket") in ("fail", "cancel") and not is_advisory(c["name"], c.get("workflow"))]
+    if unfinished and name not in pending: pending.append(name)
+failing = [c["name"] for c in checks if c.get("bucket") in ("fail", "cancel")]
 required = [w.strip() for w in os.environ.get("REQUIRE_WORKFLOWS", "").split(",") if w.strip()]
 ran = {r.get("workflowName") for r in pr.get("statusCheckRollup") or [] if r.get("conclusion") == "SUCCESS"}
 missing = [w for w in required if w not in ran]
@@ -103,14 +98,13 @@ for r in pr.get("statusCheckRollup") or []:
 # read completes in seconds and outranks the real run still queued behind it (BabaFlow#5621).
 for r in all_runs:
     name = f"{r.get('name')} (run)"
-    if (r.get("status") or "").lower() != "completed" and r.get("name") not in ADVISORY_WORKFLOWS and name not in pending: pending.append(name)
+    if (r.get("status") or "").lower() != "completed" and name not in pending: pending.append(name)
 for r in latest.values():
     if (r.get("status") or "").lower() == "completed" and str(r.get("id")) not in with_jobs and (r.get("conclusion") or "").lower() not in ("success", "neutral", "skipped"):
-        (advisory if r.get("name") in ADVISORY_WORKFLOWS else failing).append(f"{r.get('name')} (run)")
+        failing.append(f"{r.get('name')} (run)")
 
 print(f"  checks: {len(checks)} total, {len(pending)} pending, {len(failing)} failing; runs: {len(latest)} latest")
 for n in failing: print(f"    failing: {n}")
-for n in advisory: print(f"    advisory failing (does not block): {n}")
 for n in missing: print(f"    required workflow with no green check on the head: {n}")
 
 def is_reviewer(login):
