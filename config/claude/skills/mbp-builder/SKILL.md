@@ -112,8 +112,13 @@ since reports are typed into its tab.
    - `DUP`: a `🔨` workspace for a slug whose open ledger names another workspace. herdr resumes every old pane
      after a reboot, so a relaunched builder ends up with a second Claude in the same worktree (9 of them on
      2026-11-27). Closes the workspace only.
-   - `MERGED`: the current branch's PR is merged, HEAD is on a remote branch, and the only uncommitted files are
-     the handoff hook's cache. Closes through `close.sh --force`.
+   - `MERGED`: the current branch has a merged PR and no open one (every PR on the head counts, not the first
+     listed), HEAD is on a remote branch, and the only uncommitted files are the handoff hook's cache. Closes
+     through `close.sh --force`. A builder reused for more work often opens its next PR from a new worktree no
+     ledger owns, so `mbb ledgers` also lists the unledgered `~/builders/wt/*` worktrees that the builder's own
+     transcripts name. Any of them with an open PR makes the line `WORKING` (2026-11-28: 2253-invite-install, own
+     PR merged, still driving open PRs from `wt/2300-referrer-remount` and `wt/2316-blocked-store`). An unreadable
+     transcript, PR state or branch makes it `MERGED?`. Neither is ever SAFE.
    Everything else is printed for a person (`ORPHAN`, `NOPANE`, `MERGED?`, `WORKING`): cleanup stays scan, then
    options, then Jeff's pick. The Janitor runs the sweep in its rounds and after any MBP reboot, and tells the
    orchestrator named on each line it closed. Tests: `bash scripts/gates.test.sh` (no MBP needed).

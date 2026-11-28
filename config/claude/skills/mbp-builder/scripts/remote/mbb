@@ -48,10 +48,53 @@ for w in d["result"]["workspaces"]:
 
 cmd_ws_close() { guard_session; hd workspace close "$1" >/dev/null && echo "closed-ws=$1"; }
 
+# others_of <wt> <owned>: the worktrees under $B/wt that no open ledger owns (<owned>, one path per line)
+# and that this builder's own transcripts name, as space-separated repo:branch:wt entries. A builder
+# reused for more work often opens the next PR from a new worktree no ledger knows: on 2026-11-28
+# 2253-invite-install's own PR was merged while it drove open PRs from wt/2300-referrer-remount and
+# wt/2316-blocked-store, so its own branch alone said "merged". "-" = none, "?" = its transcripts could
+# not be read; sweep treats "?", an unknown repo ("?:") and a detached branch (":-:") as not SAFE.
+# ere_quote <s>: s as a literal ERE, in bash alone (an external sed that failed here once yielded "-").
+ere_quote() {
+  local s=$1 o="" c i
+  for ((i = 0; i < ${#s}; i++)); do
+    c=${s:i:1}
+    case "$c" in [A-Za-z0-9/_-]) o="$o$c" ;; [\]\^\\]) o="$o\\$c" ;; *) o="${o}[${c}]" ;; esac
+  done
+  printf '%s' "$o"
+}
+
+others_of() {
+  local wt=$1 owned=$2 proj d alts="" hits rc=0 w repo br out=""
+  proj="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(printf '%s' "$wt" | sed 's/[^A-Za-z0-9]/-/g')"
+  ls "$proj"/*.jsonl >/dev/null 2>&1 || { echo "?"; return; }
+  for d in "$B"/wt/*/; do
+    d=${d%/}; [ -d "$d" ] || continue
+    grep -qxF "$d" <<<"$owned" && continue
+    alts="$alts${alts:+|}$(ere_quote "$d")"
+  done
+  [ -n "$alts" ] || { echo -; return; }
+  # The trailing class keeps wt/2300-x from matching inside wt/2300-x-2. grep: 1 = no match, 2 = unreadable.
+  hits=$(grep -ohE "($alts)([^A-Za-z0-9._-]|\$)" "$proj"/*.jsonl 2>/dev/null) || rc=$?
+  [ "$rc" -le 1 ] || { echo "?"; return; }
+  while IFS= read -r w; do
+    [ -n "$w" ] || continue
+    repo=$(git -C "$w" config --get remote.origin.url 2>/dev/null | sed -nE 's#^.*github\.com[:/]([^/]+/[^/]+)$#\1#p' | sed 's/\.git$//')
+    br=$(git -C "$w" branch --show-current 2>/dev/null || true)
+    out="$out${out:+ }${repo:-?}:${br:--}:${w##*/}"
+  done < <(printf '%s\n' "$hits" | sed -E 's/[^A-Za-z0-9._-]$//' | sort -u)
+  echo "${out:--}"
+}
+
 # ledgers: one line per OPEN ledger: slug, ledger ws, repo, ledger branch, current branch, dirty paths
-# other than the handoff hook's cache, whether HEAD is on any remote branch (after a fetch), orchestrator.
+# other than the handoff hook's cache, whether HEAD is on any remote branch (after a fetch), orchestrator,
+# and the unledgered worktrees its transcripts name (others_of).
 cmd_ledgers() {
-  local f slug wt cur dirty onr
+  local f slug wt cur dirty onr owned
+  owned=""
+  for f in "$LEDGER"/*.env; do
+    [ -f "$f" ] && [ "${f%.closed-*}" = "$f" ] && owned="$owned$(ledger_get "$(basename "$f" .env)" WT)"$'\n'
+  done
   for f in "$LEDGER"/*.env; do
     case "$f" in *.closed-*) continue ;; esac
     [ -f "$f" ] || continue
@@ -64,8 +107,9 @@ cmd_ledgers() {
       else git -C "$wt" fetch -q origin 2>/dev/null || true; fi
       if git -C "$wt" branch -r --contains HEAD 2>/dev/null | grep -q .; then onr=yes; else onr=no; fi
     fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$slug" "$(ledger_get "$slug" PANE | cut -d: -f1)" \
-      "$(ledger_get "$slug" REPO)" "$(ledger_get "$slug" BRANCH)" "$cur" "$dirty" "$onr" "$(ledger_get "$slug" ORCH)"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$slug" "$(ledger_get "$slug" PANE | cut -d: -f1)" \
+      "$(ledger_get "$slug" REPO)" "$(ledger_get "$slug" BRANCH)" "$cur" "$dirty" "$onr" "$(ledger_get "$slug" ORCH)" \
+      "$(others_of "$wt" "$owned")"
   done
 }
 

@@ -6,17 +6,22 @@
 #   DUP     a 🔨 workspace for a slug whose open ledger names a DIFFERENT workspace: an old pane that
 #           herdr resumed after a reboot or relaunch, a second Claude in the same worktree. SAFE when
 #           its agent is not working; closes only that workspace (worktree and ledger untouched).
-#   MERGED  an open ledger whose current branch's PR is merged, HEAD is on a remote branch, and the
-#           only uncommitted files are the handoff hook's cache. SAFE when its agent is not working;
-#           closes via close.sh --force (worktree, branch, workspace, ledger).
+#   MERGED  an open ledger whose current branch has a merged PR and NO open one, whose transcripts name
+#           no unledgered worktree with an open PR (or one whose PR state could not be read), whose
+#           HEAD is on a remote branch, and whose only uncommitted files are the handoff hook's cache.
+#           SAFE when its agent is not working; closes via close.sh --force (worktree, branch,
+#           workspace, ledger).
 #   ORPHAN  a 🔨 workspace with no open ledger. Reported only.
 #   NOPANE  an open ledger with no workspace. Reported only (parked, or its pane was closed).
-#   WORKING a DUP or MERGED whose agent is working right now: reported, never closed.
+#   WORKING a DUP or MERGED whose agent is working right now, or a MERGED whose transcripts name an
+#           unledgered worktree with an open PR (a builder reused for a second PR from a new worktree,
+#           2026-11-28: 2253-invite-install, own PR merged, open PRs from wt/2300 and wt/2316):
+#           reported, never closed.
 #
 # Both classes were closed by hand on 2026-11-27 after the MBP's out-of-memory panic, when herdr
 # resumed 9 duplicate panes and 3 merged builders.
-# SWEEP_FIXTURE_DIR=<dir> reads workspaces, ledgers and prs (slug<TAB>STATE) from files, and records
-# what --apply would close in <dir>/applied instead of closing (tests).
+# SWEEP_FIXTURE_DIR=<dir> reads workspaces and ledgers from files, and records what --apply would close
+# in <dir>/applied instead of closing (tests). PR states always come from `gh`, which tests replace.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 apply=0; [ "${1:-}" = --apply ] && apply=1
@@ -30,12 +35,15 @@ else
   leds=$(mbb 600 ledgers) || die "could not read MBP ledgers"
 fi
 
-pr_state() { # slug repo branch -> MERGED|OPEN|CLOSED|none
-  if [ -n "$F" ]; then awk -F'\t' -v s="$1" '$1==s{print $2; f=1} END{if(!f) print "none"}' "$F/prs"; return; fi
-  local tok=""
-  case "${2%%/*}" in jeffheartmp|meupatrocinio) tok=$(gh auth token --user jeffheartmp 2>/dev/null || true) ;; esac
-  GH_TOKEN=${tok:-${GH_TOKEN:-$(gh auth token 2>/dev/null)}} gh pr list -R "$2" --head "$3" --state all \
-    --json state --jq '.[0].state // "none"' 2>/dev/null || echo none
+pr_state() { # repo branch -> OPEN|MERGED|CLOSED|none|? (? = gh could not answer)
+  # Every PR on the head counts, not the first listed: a head can carry a merged PR and a newer open
+  # one, and any open PR means the builder is not done.
+  local tok="" out
+  case "${1%%/*}" in jeffheartmp|meupatrocinio) tok=$(gh auth token --user jeffheartmp 2>/dev/null || true) ;; esac
+  out=$(GH_TOKEN=${tok:-${GH_TOKEN:-$(gh auth token 2>/dev/null || true)}} gh pr list -R "$1" --head "$2" --state all \
+    --json state --jq 'if any(.[]; .state == "OPEN") then "OPEN" elif any(.[]; .state == "MERGED") then "MERGED"
+      elif length > 0 then .[0].state else "none" end' 2>/dev/null) || out=""
+  case "$out" in OPEN|MERGED|CLOSED|none) echo "$out" ;; *) echo "?" ;; esac
 }
 # </dev/null: these run inside `while read` loops, and ssh would swallow the rest of the loop's input
 # (the first live --apply closed one workspace and silently skipped the next). The fixture path reads
@@ -63,13 +71,30 @@ while IFS=$'\t' read -r ws slug st; do
   [ "$apply" = 1 ] && close_ws "$ws" </dev/null
 done <<<"$wss"
 
-while IFS=$'\t' read -r slug lws repo _lbr cur dirty onr orch; do
+while IFS=$'\t' read -r slug lws repo _lbr cur dirty onr orch others; do
   [ -n "$slug" ] || continue
   st=$(ws_status "$lws")
   [ -n "$st" ] || report "NOPANE  $slug: ledger workspace $lws is not open (orch $orch)"
   [ "$cur" != - ] || continue
-  prs=$(pr_state "$slug" "$repo" "$cur")
+  prs=$(pr_state "$repo" "$cur")
   [ "$prs" = MERGED ] || continue
+  # The other worktrees it drives (mbb others_of). Anything unreadable is a person's call, never SAFE.
+  open="" unknown=""
+  case "${others:-?}" in
+    -) ;;
+    \?) unknown="its transcripts" ;;
+    *) read -r -a o_list <<<"$others"   # read -a, not $others: a "?:" entry would glob.
+       for e in "${o_list[@]}"; do
+         o_repo=${e%%:*}; o_rest=${e#*:}; o_br=${o_rest%:*}; o_wt=${o_rest##*:}
+         if [ "$o_repo" = "?" ] || [ "$o_br" = - ]; then unknown="$unknown${unknown:+, }wt/$o_wt"; continue; fi
+         case "$(pr_state "$o_repo" "$o_br")" in
+           OPEN) open="$open${open:+, }$o_br from wt/$o_wt" ;;
+           \?) unknown="$unknown${unknown:+, }$o_br from wt/$o_wt" ;;
+         esac
+       done ;;
+  esac
+  if [ -n "$open" ]; then report "WORKING $slug: its PR merged but it drives open PR(s) on $open (orch $orch)"; continue; fi
+  if [ -n "$unknown" ]; then report "MERGED? $slug: PR merged but could not read $unknown, needs a look (orch $orch)"; continue; fi
   if [ "$dirty" != 0 ] || [ "$onr" != yes ]; then
     report "MERGED? $slug: PR merged but dirty=$dirty on-remote=$onr, needs a look (orch $orch)"; continue
   fi
