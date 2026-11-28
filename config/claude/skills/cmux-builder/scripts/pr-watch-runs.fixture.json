@@ -1,5 +1,5 @@
 {
-  "source": "jahm2u/BabaFlow#4746: head 6452ec19f of https://github.com/jahm2u/BabaFlow/pull/4743, runs and rollup read with gh api on 2026-10-28; the no-op Guard files case added for #5621. Identical copies live in jahm2u/BabaFlow scripts/ and jahm2u/dotfiles config/claude/skills/cmux-builder/scripts/; both tests pin its sha256.",
+  "source": "jahm2u/BabaFlow#4746: head 6452ec19f of https://github.com/jahm2u/BabaFlow/pull/4743, runs and rollup read with gh api on 2026-10-28; the no-op Guard files case added for #5621; the required-workflow and Performance budget workflow cases, and \"required\", added for #5640. Identical copies live in jahm2u/BabaFlow scripts/ and jahm2u/dotfiles config/claude/skills/cmux-builder/scripts/; both tests pin its sha256.",
   "head": "6452ec19f784111acc63b7ece2064bff2e1b6be1",
   "base": {
     "rollup": [
@@ -33,6 +33,18 @@
     ],
     "olderRunGreen": [
       { "__typename": "CheckRun", "name": "Test, Release & Build", "workflowName": "CI/CD Pipeline", "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://github.com/jahm2u/BabaFlow/actions/runs/40602200000/job/21" }
+    ],
+    "perfWorkflowCancelled": [
+      { "__typename": "CheckRun", "name": "Test, Release & Build", "workflowName": "CI/CD Pipeline", "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://github.com/jahm2u/BabaFlow/actions/runs/40602278265/job/11" },
+      { "__typename": "CheckRun", "name": "Decide whether to measure", "workflowName": "Performance budget", "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://github.com/jahm2u/BabaFlow/actions/runs/40602290000/job/31" },
+      { "__typename": "CheckRun", "name": "Performance budget", "workflowName": "Performance budget", "status": "COMPLETED", "conclusion": "CANCELLED", "detailsUrl": "https://github.com/jahm2u/BabaFlow/actions/runs/40602290000/job/32" },
+      { "__typename": "CheckRun", "name": "Alert on a red main or scheduled run", "workflowName": "Performance budget", "status": "COMPLETED", "conclusion": "CANCELLED", "detailsUrl": "https://github.com/jahm2u/BabaFlow/actions/runs/40602290000/job/33" }
+    ],
+    "testGreen": [
+      { "__typename": "CheckRun", "name": "Test, Release & Build", "workflowName": "CI/CD Pipeline", "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://github.com/jahm2u/BabaFlow/actions/runs/40602278265/job/11" }
+    ],
+    "testCancelled": [
+      { "__typename": "CheckRun", "name": "Test, Release & Build", "workflowName": "CI/CD Pipeline", "status": "COMPLETED", "conclusion": "CANCELLED", "detailsUrl": "https://github.com/jahm2u/BabaFlow/actions/runs/40602278265/job/11" }
     ]
   },
   "cases": [
@@ -121,7 +133,38 @@
         { "id": 40602280100, "workflow_id": 101, "event": "pull_request_target", "name": "Guard files", "status": "completed", "conclusion": "skipped", "run_attempt": 1 }
       ],
       "expect": "WAITING"
+    },
+    {
+      "name": "only the guard workflows ran on the head; no CI/CD Pipeline run at all (#5640)",
+      "jobs": null,
+      "ciRuns": [],
+      "expect": "WAITING"
+    },
+    {
+      "name": "the Performance budget workflow was cancelled: its jobs read cancelled, Test, Release & Build green (#5640)",
+      "jobs": "perfWorkflowCancelled",
+      "ciRuns": [
+        { "id": 40602278265, "status": "completed", "conclusion": "success", "run_attempt": 1 },
+        { "id": 40602290000, "workflow_id": 106, "event": "pull_request", "name": "Performance budget", "status": "completed", "conclusion": "cancelled", "run_attempt": 1 }
+      ],
+      "expect": "CONVERGED"
+    },
+    {
+      "name": "the Performance budget run was cancelled before any job registered, Test, Release & Build green (#5640)",
+      "jobs": "testGreen",
+      "ciRuns": [
+        { "id": 40602278265, "status": "completed", "conclusion": "success", "run_attempt": 1 },
+        { "id": 40602290000, "workflow_id": 106, "event": "pull_request", "name": "Performance budget", "status": "completed", "conclusion": "cancelled", "run_attempt": 1 }
+      ],
+      "expect": "CONVERGED"
+    },
+    {
+      "name": "Test, Release & Build was cancelled (#5640)",
+      "jobs": "testCancelled",
+      "ciRuns": [{ "id": 40602278265, "status": "completed", "conclusion": "cancelled", "run_attempt": 1 }],
+      "expect": "CI_FAILED"
     }
   ],
-  "ciRun": { "workflow_id": 105, "event": "pull_request", "name": "CI/CD Pipeline" }
+  "ciRun": { "workflow_id": 105, "event": "pull_request", "name": "CI/CD Pipeline" },
+  "required": { "workflow": "CI/CD Pipeline", "check": "Test, Release & Build" }
 }

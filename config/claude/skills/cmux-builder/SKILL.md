@@ -215,7 +215,10 @@ pushed fix. If the bot does post findings anyway, critical/high still get fixed;
 review is on the head with `critical=0 high=0`, and the PR is not conflicting. Medium/low findings
 are printed, not blocking: disposition them. `NOT-CONVERGED <why>` names what to fix. Run it in the
 background (`run_in_background`), never in a foreground sleep loop. `--reviewer LOGIN` (or
-`PR_WATCH_REVIEWER`) pins the reviewer when a repo has more than one bot.
+`PR_WATCH_REVIEWER`) pins the reviewer when a repo has more than one bot. `--require-workflow NAME`
+(repeatable, or `PR_WATCH_REQUIRE_WORKFLOWS="A,B"`) holds the PR at `WAITING` until that workflow has a
+green check on the head, so a head where only guard workflows ran is never green (BabaFlow#5640); it
+requires nothing by default. A cancelled or failed `Performance budget` workflow never blocks.
 
 Each round: `report.sh review-round "round k: <blocking> blocking / <minor> minor"`. Fix every major+
 at the root cause inside the spec's boundaries; sub-major findings are acknowledged, not fixed,
