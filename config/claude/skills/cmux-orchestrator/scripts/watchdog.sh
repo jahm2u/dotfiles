@@ -34,6 +34,7 @@
 #            or on a Kimi route                      poll while it lasts. Independent too.
 #   NOCLAUDE pane readable, no claude in the      -> emitted on the 2nd poll, every 10th after.
 #            worktree (failed restore, exited)        Replaces IDLE for that builder.
+#   exiting  the dir it was started in is gone    -> emitted once, then the watchdog exits 0.
 #
 #   ROTATION rotate.sh auto did something:           -> emitted when it happens.
 #            ASKED / ROTATED / STUCK / FAILED
@@ -52,6 +53,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 INTERVAL=120
 IDLE_POLLS=3
+START_DIR="$(pwd -P)"
 SLUG_LIST=""          # newline-separated; bash 3.2 on macOS has no mapfile and trips
                       # over an empty array under `set -u`, so no arrays here.
 while [ $# -gt 0 ]; do
@@ -108,6 +110,9 @@ classify() { # screen-text -> prints STATE and, for STALLED, the held text
 }
 
 while :; do
+  # Its directory removed (the repo deleted, a test's mktemp dir cleaned up): nothing is left to
+  # watch, and without this it loops forever with PPID 1 (ten such on the Mini on 2026-11-27).
+  if [ ! -d "$START_DIR" ]; then emit "exiting -- $START_DIR is gone"; exit 0; fi
   if [ -n "$SLUG_LIST" ]; then WATCH="$SLUG_LIST"; else WATCH="$(discover_slugs)"; fi
 
   printf '%s\n' "$WATCH" | while IFS= read -r slug; do
