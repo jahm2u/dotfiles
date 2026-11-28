@@ -33,6 +33,15 @@ check "npm test -- file"                allow 30 "x" "npm test -- tests/unit/che
 check "git status"                      allow 30 "x" "git status"
 check "grep for npm test"               allow 30 "x" "grep -rn 'npm test' docs/"
 check "echo mentions mocha"             allow 30 "x" "echo run mocha later"
+# quoted file arguments are still files (an agent REPL single-quotes every argument)
+check "test:files, single-quoted files" allow 30 "x" "cd /w && npm run test:files -- 'scripts/a.test.js' 'src/b/c.test.js' 2>&1 | grep passing"
+check "mocha, double-quoted file"       allow 30 "x" "npx mocha \"test/unit/foo.test.js\""
+check "jest, quoted dir"                allow 30 "x" "npx jest 'src/widgets/'"
+check "--spec=quoted file"              allow 30 "x" "npx mocha --spec='test/unit/foo.test.js'"
+check "files hidden in a variable"      deny  30 "" "npm run test:files -- \$T"
+check "quoted variable"                 deny  30 "" "npm run test:files -- \"\$T\""
+check "quoted flag only"                deny  30 "" "npm test -- '--reporter=dot'"
+check "unbalanced quote fails closed"   deny  30 "" "npm run test:files -- 'scripts/a.test.js"
 # which processes count as a running suite
 proc() { # proc <name> yes|no <process command line>
   got=$(python3 - "$H" "$3" <<'PY'
@@ -54,4 +63,4 @@ proc "an editor on a mocha file"     no  "vim /w/node_modules/mocha/README.md"
 # fail open: garbage on stdin allows and exits 0
 out=$(printf 'not json' | python3 "$H" 2>/dev/null); rc=$?; [ -z "$out" ] && [ "$rc" = 0 ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: bad stdin must fail open"; }
 echo "suite-load-guard: $pass passed, $fail failed"
-[ "$fail" = 0 ] && [ "$pass" -ge 26 ]
+[ "$fail" = 0 ] && [ "$pass" -ge 34 ]
