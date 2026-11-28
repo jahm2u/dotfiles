@@ -48,6 +48,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 INTERVAL=120
 IDLE_POLLS=3
+START_DIR="$(pwd -P)"
 SLUG_LIST=""          # newline-separated; bash 3.2 on macOS has no mapfile and trips
                       # over an empty array under `set -u`, so no arrays here.
 while [ $# -gt 0 ]; do
@@ -104,6 +105,9 @@ classify() { # screen-text -> prints STATE and, for STALLED, the held text
 }
 
 while :; do
+  # Its directory removed (the repo deleted, a test's mktemp dir cleaned up): nothing is left to
+  # watch, and without this it loops forever with PPID 1 (ten such on the Mini on 2026-11-27).
+  if [ ! -d "$START_DIR" ]; then emit "exiting -- $START_DIR is gone"; exit 0; fi
   if [ -n "$SLUG_LIST" ]; then WATCH="$SLUG_LIST"; else WATCH="$(discover_slugs)"; fi
 
   printf '%s\n' "$WATCH" | while IFS= read -r slug; do
