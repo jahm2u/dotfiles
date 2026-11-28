@@ -34,6 +34,7 @@
 #            or on a Kimi route                      poll while it lasts. Independent too.
 #   NOCLAUDE pane readable, no claude in the      -> emitted on the 2nd poll, every 10th after.
 #            worktree (failed restore, exited)        Replaces IDLE for that builder.
+#   exiting  the dir it was started in is gone    -> emitted once, then the watchdog exits 0.
 #
 # Reads only. It never types into a builder -- deciding what to say is the orchestrator's
 # job, and a watchdog that "helpfully" pressed Enter would resubmit stale text blind.
