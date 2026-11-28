@@ -264,7 +264,9 @@ When pr-watch (`.js` or `.sh`) prints `CONVERGED` for the CURRENT head: `report.
 - **Your `node_modules` is a real APFS clone of the primary's**, not a link: spawn.sh (and resume.sh)
   clone `node_modules`, `admin-app/node_modules` and `apps/caio-web/api/node_modules` with `cp -c`,
   so they share disk blocks until written. `npm ci` or `npm install` in the worktree only changes
-  your copy; the primary and other builders are untouched. To add or change a dependency,
+  your copy; the primary and other builders are untouched. **A worktree spawned before this
+  (2026-11-28) may still hold a link**: before any `npm ci`/`install`/build, check `[ -L node_modules ]`
+  (and the app paths); if it is a link, run `scripts/real-node-modules.sh` first. To add or change a dependency,
   `npm install --save-dev <pkg>` so `package.json` and the lockfile carry it. Never `--no-save`.
   **Other apps' `node_modules` (e.g. `apps/duda-mobile`, which Metro/Expo needs) are not cloned at
   spawn**: run `scripts/real-node-modules.sh` first (clones every node_modules the primary has and

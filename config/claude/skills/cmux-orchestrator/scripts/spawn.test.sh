@@ -163,6 +163,9 @@ nm_case() {
   git -C "$TMP/repo" -c user.email=t@t -c user.name=t commit -q -m apps
   git -C "$TMP/repo" push -q origin main
   for rel in "${rels[@]}"; do mkdir -p "$TMP/repo/$rel/pkg"; printf 'primary\n' > "$TMP/repo/$rel/pkg/index.js"; done
+  # The primary's own admin-app/node_modules is a link (cp -R without -H copies the link itself).
+  rm -rf "$TMP/repo/admin-app/node_modules"; mkdir -p "$TMP/nm-store/pkg"; printf 'primary\n' > "$TMP/nm-store/pkg/index.js"
+  ln -s "$TMP/nm-store" "$TMP/repo/admin-app/node_modules"
   set +e
   out=$(cd "$TMP/repo" && env -i HOME="$TMP/home" PATH="$TMP/bin:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$TMP" CASE_DIR="$d" \
     bash "$SCRIPTS/spawn.sh" --slug "$slug" --spec "$TMP/spec.md" 2>&1); rc=$?

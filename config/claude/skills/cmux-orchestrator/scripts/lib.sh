@@ -125,7 +125,8 @@ bf_clone_node_modules() { # root wt rel...
     fi
     s=$(date +%s)
     rm -rf "$dst.cloning"
-    if cp -c -R "$src" "$dst.cloning" && mv "$dst.cloning" "$dst"; then
+    # -H: when the primary's node_modules is itself a link, clone its target, not the link.
+    if cp -c -R -H "$src" "$dst.cloning" && mv "$dst.cloning" "$dst"; then
       echo "cloned $rel ($(( $(date +%s) - s ))s)"
       BF_NM_CLONED=$((BF_NM_CLONED + 1))
     else
