@@ -95,7 +95,12 @@ CONTEXT_WINDOW_PLUGIN_ENV = "CLAUDE_PLUGIN_OPTION_CONTEXTWINDOW"
 
 # Stop-hook reminder fires at/above this fraction of the window, then again each
 # time utilisation climbs another REMINDER_STEP. Tunable via env.
-DEFAULT_REMINDER_THRESHOLD = 0.70
+# 0.40 of the 1M window is 400k tokens: Jeff's ceiling for every session, orchestrators
+# included (2026-11-28). It was 0.70. Measured on the Mini over 14 days, requests carrying
+# more than 400k of context were 31% of all input-side tokens, and half of the turns in the
+# biggest sessions were started by a monitor event or a peer message, each re-reading the
+# whole context. Builders are rotated at the same figure by rotate.sh / mbb rotate-due.
+DEFAULT_REMINDER_THRESHOLD = 0.40
 REMINDER_THRESHOLD_ENV = "HANDOFF_REMINDER_THRESHOLD"
 REMINDER_STEP = 0.10
 

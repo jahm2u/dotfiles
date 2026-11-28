@@ -105,13 +105,14 @@ def _record_band(state_path: Path, session_id: str, band: int) -> None:
         pass
 
 
-def _message(pct: int) -> str:
+def _message(pct: int, tokens: int) -> str:
     return (
-        f"Context window is ~{pct}% full. Consider running `/handoff` to "
-        "checkpoint this session's learnings, decisions and current state to "
-        "`_bmad/handoff/`, then `/clear` to continue in a fresh context "
-        "(the SessionStart hook will re-seed it). Do this before auto-compact "
-        "fires, so the handoff is written from full context."
+        f"Context is ~{tokens // 1000}k tokens (~{pct}% of the window), over the "
+        "ceiling Jeff set for every session. Every turn from here re-reads all of "
+        "it, including turns started by a monitor event or another session's "
+        "message. Run `/handoff` now to checkpoint this session's learnings, "
+        "decisions and current state to `_bmad/handoff/`, then ask for `/clear` "
+        "to continue in a fresh context (the SessionStart hook will re-seed it)."
     )
 
 
@@ -158,7 +159,7 @@ def run(payload: dict[str, str]) -> int:
     if session_id and _already_reminded_at(state_path, session_id, band):
         return 0
 
-    _emit(_message(int(fraction * 100)))
+    _emit(_message(int(fraction * 100), tokens))
     if session_id:
         _record_band(state_path, session_id, band)
     return 0
