@@ -6,7 +6,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 FIXTURE="$HERE/pr-watch-runs.fixture.json"
 WATCH="${PR_WATCH_SH:-$HERE/pr-watch.sh}"
-FIXTURE_SHA256=daf2a0f91d80aecc0dcf70197149a017b4259a2c748b1fc46e54f3b0f26d3261
+FIXTURE_SHA256=5b7dd3e77ee87022f75041b49e7986e599623d847456212c2837078c7655d7be
 
 got_sha=$(shasum -a 256 "$FIXTURE" | cut -d' ' -f1)
 if [ "$got_sha" != "$FIXTURE_SHA256" ]; then
@@ -43,20 +43,22 @@ for i, c in enumerate(fx["cases"]):
     runs = base["runs"] + [{**fx["ciRun"], **r} for r in c["ciRuns"]]
     json.dump({"headRefOid": fx["head"], "author": {"login": "jeff"}, "mergeable": "MERGEABLE",
                "state": "OPEN", "reviews": [], "statusCheckRollup": rollup}, open(f"{d}/pr.json", "w"))
-    json.dump([{"name": r["name"], "bucket": bucket(r)} for r in rollup], open(f"{d}/checks.json", "w"))
+    json.dump([{"name": r["name"], "bucket": bucket(r), "workflow": r.get("workflowName", "")} for r in rollup], open(f"{d}/checks.json", "w"))
     json.dump({"total_count": len(runs), "workflow_runs": runs}, open(f"{d}/runs.json", "w"))
     open(f"{d}/name", "w").write(c["name"]); open(f"{d}/expect", "w").write(c["expect"])
 print(len(fx["cases"]))
 PY
 )
 if [ "$count" -eq 0 ]; then echo "FAIL fixture has no cases"; exit 1; fi
+REQUIRED=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["required"]["workflow"])' "$FIXTURE")
+if [ -z "$REQUIRED" ]; then echo "FAIL fixture names no required workflow"; exit 1; fi
 
 # The fixture cases judge CI state only: switch the local-head comparison off for them.
 export PR_WATCH_LOCAL_HEAD= PR_WATCH_LOCAL_BRANCH=
 pass=0 fail=0
 for ((i = 0; i < count; i++)); do
   d="$TMP/case$i"; expect=$(cat "$d/expect")
-  set +e; out=$(CASE_DIR=$d PATH="$TMP/bin:$PATH" bash "$WATCH" 4743 --no-review 2>&1); rc=$?; set -e
+  set +e; out=$(CASE_DIR=$d PATH="$TMP/bin:$PATH" bash "$WATCH" 4743 --no-review --require-workflow "$REQUIRED" 2>&1); rc=$?; set -e
   last=$(printf '%s\n' "$out" | tail -1)
   case "$expect" in
     CONVERGED) want_rc=0 want_re='^CONVERGED';;
@@ -69,6 +71,32 @@ for ((i = 0; i < count; i++)); do
     fail=$((fail + 1)); echo "FAIL $(cat "$d/name") -> want $expect, got rc=$rc: $last"
   fi
 done
+# Guard runs alone on the head (BabaFlow#5640): the WAITING line names the required workflow, the env
+# var is the same switch as the flag, and with neither the watcher requires nothing (repo-agnostic).
+gd=""; for ((i = 0; i < count; i++)); do [ -f "$TMP/case$i/name" ] && grep -q 'no CI/CD Pipeline run at all' "$TMP/case$i/name" && { gd="$TMP/case$i"; break; }; done
+if [ -z "$gd" ]; then echo "FAIL no guard-only fixture case"; exit 1; fi
+set +e; out=$(CASE_DIR=$gd PATH="$TMP/bin:$PATH" bash "$WATCH" 4743 --no-review --require-workflow "$REQUIRED" 2>&1); rc=$?; set -e
+last=$(printf '%s\n' "$out" | tail -1); count=$((count + 1))
+if [ "$rc" -eq 2 ] && [ "$last" = "WAITING required workflow has not run on the head: $REQUIRED" ]; then
+  pass=$((pass + 1)); echo "ok   guard runs alone, --require-workflow names the missing workflow -> WAITING"
+else
+  fail=$((fail + 1)); echo "FAIL guard runs alone, --require-workflow -> want WAITING naming $REQUIRED, got rc=$rc: $last"
+fi
+set +e; out=$(CASE_DIR=$gd PR_WATCH_REQUIRE_WORKFLOWS="Some other workflow,$REQUIRED" PATH="$TMP/bin:$PATH" bash "$WATCH" 4743 --no-review 2>&1); rc=$?; set -e
+last=$(printf '%s\n' "$out" | tail -1); count=$((count + 1))
+if [ "$rc" -eq 2 ] && [ "$last" = "WAITING required workflow has not run on the head: Some other workflow, $REQUIRED" ]; then
+  pass=$((pass + 1)); echo "ok   guard runs alone, PR_WATCH_REQUIRE_WORKFLOWS names both missing workflows -> WAITING"
+else
+  fail=$((fail + 1)); echo "FAIL guard runs alone, PR_WATCH_REQUIRE_WORKFLOWS -> want WAITING naming both, got rc=$rc: $last"
+fi
+set +e; out=$(CASE_DIR=$gd PATH="$TMP/bin:$PATH" bash "$WATCH" 4743 --no-review 2>&1); rc=$?; set -e
+last=$(printf '%s\n' "$out" | tail -1); count=$((count + 1))
+if [ "$rc" -eq 0 ] && printf '%s' "$last" | grep -q '^CONVERGED'; then
+  pass=$((pass + 1)); echo "ok   no required workflow configured: guard runs alone converge (default none)"
+else
+  fail=$((fail + 1)); echo "FAIL no required workflow configured -> want CONVERGED, got rc=$rc: $last"
+fi
+
 d="$TMP/no-checks"; mkdir -p "$d"
 printf '%s' '{"headRefOid":"abc","author":{"login":"jeff"},"mergeable":"MERGEABLE","state":"OPEN","reviews":[],"statusCheckRollup":[]}' > "$d/pr.json"
 printf '[]' > "$d/checks.json"; printf '{"total_count":0,"workflow_runs":[]}' > "$d/runs.json"

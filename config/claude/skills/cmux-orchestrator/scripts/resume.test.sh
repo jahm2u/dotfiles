@@ -64,5 +64,32 @@ check "the env file was sourced (BF_SLUG reached claude)" "BF_SLUG=x" "$(grep -x
 check "Orca's CLAUDE_CODE_PLUGIN_DIRS did not reach claude (it drops every --agents definition)" "absent" \
   "$(if [ ! -s "$D/claude.env" ]; then echo "no claude env recorded"; else grep '^CLAUDE_CODE_PLUGIN_DIRS=' "$D/claude.env" || echo absent; fi)"
 
+# A pre-fix worktree: node_modules is an old symlink into the primary, admin-app/node_modules is
+# missing. After resume both are real clones (jahm2u/ajuda-brain issue 400). Paths written out on
+# purpose rather than read from resume.sh.
+WTY="$TMP/repo/.claude/worktrees/wt-y"; mkdir -p "$WTY/admin-app"
+for rel in node_modules admin-app/node_modules; do
+  mkdir -p "$TMP/repo/$rel/pkg"; printf 'primary\n' > "$TMP/repo/$rel/pkg/index.js"
+done
+ln -s "$TMP/repo/node_modules" "$WTY/node_modules"
+PDY="$HOME_T/.claude/projects/$(printf '%s' "$WTY" | sed 's#[/._]#-#g')"; mkdir -p "$PDY"; : > "$PDY/$SID.jsonl"
+D="$TMP/case-nm"; mkdir -p "$D"
+printf 'BF_SLUG=y\nBF_BRANCH=feat/y\nBF_WORKTREE=%s\nBF_SPEC=%s\nBF_MODEL=opus[1m]\nBF_MODE=yolo\nBF_MCP=none\nBF_MUX=orca\n' \
+  "$WTY" "$WTY/_bmad-output/spec-y.md" > "$CM/y.env"
+out=$(cd "$TMP/repo" && env -i HOME="$HOME_T" PATH="$TMP/bin:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$TMP" CASE_DIR="$D" \
+  ORCA_APP="$APP" TERM_PROGRAM=Orca ORCA_TERMINAL_HANDLE=term_orch ORCA_WORKTREE_ID='repo1::/orch' ORCH_PEER=orch-1 \
+  bash "$SCRIPTS/resume.sh" y "$SID" 2>&1); rc=$?
+check "resume.sh over a pre-fix worktree exits 0" "0" "$rc"
+[ "$rc" = 0 ] || printf '%s\n' "$out" | tail -3
+nm_checked=0
+for rel in node_modules admin-app/node_modules; do
+  { [ -e "$WTY/$rel" ] || [ -L "$WTY/$rel" ]; } && nm_checked=$((nm_checked + 1))
+  check "resume.sh left $rel a real directory with the primary's files" "real primary" \
+    "$( { [ -L "$WTY/$rel" ] && echo symlink; } || { [ -d "$WTY/$rel" ] && echo real; } || echo missing) $(cat "$WTY/$rel/pkg/index.js" 2>/dev/null || echo none)"
+done
+[ -L "$WTY/node_modules" ] || printf 'builder\n' > "$WTY/node_modules/pkg/index.js"
+check "a write in the resumed clone does not reach the primary" "primary" "$(cat "$TMP/repo/node_modules/pkg/index.js")"
+check "node_modules paths checked after resume" "2" "$nm_checked"
+
 echo "$pass passed, $fail failed, $count cases"
 [ "$fail" -eq 0 ] && [ "$pass" -eq "$count" ]

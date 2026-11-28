@@ -147,6 +147,53 @@ run_case "a Claude route spawns" 1.00 "" "" 0 \
 run_case "a Kimi model asked for on purpose spawns on the /kimi route" 1.00 "" "" 0 \
   "$KIMI" model:k3.1-pro[1m] spawned
 
+# node_modules: real APFS clones, never symlinks into the primary (jahm2u/ajuda-brain issue 400).
+# The three paths are written out here on purpose, not read from spawn.sh, so the check cannot
+# agree with the script by construction.
+nm_case() {
+  local name="node_modules, admin-app and caio-web API node_modules are real clones, not symlinks" slug d ok=1 why="" rel wt checked=0 st
+  local -a rels=(node_modules admin-app/node_modules apps/caio-web/api/node_modules)
+  count=$((count + 1)); slug="case$count"; d="$TMP/$slug"; mkdir -p "$d"
+  printf '1.00\n' > "$d/load"; : > "$d/cmux.calls"; : > "$d/surfaces"
+  rm -f "$LEDGER_DIR"/*.env "$OTHER_DIR"/*.env "$THIRD_DIR"/*.env
+  mkdir -p "$TMP/repo/admin-app" "$TMP/repo/apps/caio-web/api"
+  : > "$TMP/repo/admin-app/package.json"; : > "$TMP/repo/apps/caio-web/api/package.json"
+  printf 'node_modules/\n_bmad-output/\n' > "$TMP/repo/.gitignore"
+  git -C "$TMP/repo" add .gitignore admin-app/package.json apps/caio-web/api/package.json
+  git -C "$TMP/repo" -c user.email=t@t -c user.name=t commit -q -m apps
+  git -C "$TMP/repo" push -q origin main
+  for rel in "${rels[@]}"; do mkdir -p "$TMP/repo/$rel/pkg"; printf 'primary\n' > "$TMP/repo/$rel/pkg/index.js"; done
+  # The primary's own admin-app/node_modules is a link (cp -R without -H copies the link itself).
+  rm -rf "$TMP/repo/admin-app/node_modules"; mkdir -p "$TMP/nm-store/pkg"; printf 'primary\n' > "$TMP/nm-store/pkg/index.js"
+  ln -s "$TMP/nm-store" "$TMP/repo/admin-app/node_modules"
+  set +e
+  out=$(cd "$TMP/repo" && env -i HOME="$TMP/home" PATH="$TMP/bin:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$TMP" CASE_DIR="$d" \
+    bash "$SCRIPTS/spawn.sh" --slug "$slug" --spec "$TMP/spec.md" 2>&1); rc=$?
+  set -e
+  [ "$rc" -eq 0 ] || { ok=0; why="$why rc=$rc"; }
+  wt="$TMP/repo/.claude/worktrees/wt-$slug"
+  for rel in "${rels[@]}"; do
+    [ -e "$wt/$rel" ] || [ -L "$wt/$rel" ] || { ok=0; why="$why $rel:missing"; continue; }
+    checked=$((checked + 1))
+    [ ! -L "$wt/$rel" ] || { ok=0; why="$why $rel:symlink"; continue; }
+    [ -d "$wt/$rel" ] || { ok=0; why="$why $rel:not-a-dir"; continue; }
+    [ "$(cat "$wt/$rel/pkg/index.js" 2>/dev/null)" = primary ] || { ok=0; why="$why $rel:content"; }
+    printf 'builder\n' > "$wt/$rel/pkg/index.js"; : > "$wt/$rel/pkg/new.js"
+    [ "$(cat "$TMP/repo/$rel/pkg/index.js")" = primary ] && [ ! -e "$TMP/repo/$rel/pkg/new.js" ] \
+      || { ok=0; why="$why $rel:write-reached-primary"; }
+  done
+  [ "$checked" -eq 3 ] || { ok=0; why="$why checked=$checked/3"; }
+  st=$(git -C "$wt" status --porcelain 2>&1)
+  [ -z "$st" ] || { ok=0; why="$why status=[$(printf '%s' "$st" | paste -sd ';' -)]"; }
+  for rel in "${rels[@]}"; do rm -rf "${TMP:?}/repo/$rel"; done
+  if [ "$ok" = 1 ]; then
+    pass=$((pass + 1)); echo "ok   $name"
+  else
+    fail=$((fail + 1)); echo "FAIL $name:$why $(printf '%s' "$out" | grep -v '^==>' | tail -1)"
+  fi
+}
+nm_case
+
 UXV=$(cd "$HERE/../../ux-video-review" && pwd)
 mkdir -p "$TMP/home/.claude/skills/cmux-builder" "$TMP/home/.claude/skills/ux-video-review" "$TMP/home/.claude/plugins" "$TMP/fresh" "$TMP/Orca.app/Contents/MacOS"
 cp -R "$UXV/scripts" "$UXV/agents" "$TMP/home/.claude/skills/ux-video-review/"
