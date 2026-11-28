@@ -1,0 +1,16 @@
+⏺ Update(config/claude/skills/cmux-orchestrator/scripts/watchdog.sh)
+
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ Edit file                                                                    │
+│ ╭──────────────────────────────────────────────────────────────────────────╮ │
+│ │ config/claude/skills/cmux-orchestrator/scripts/watchdog.sh               │ │
+│ │                                                                          │ │
+│ │  50  INTERVAL=120                                                        │ │
+│ │  51 -IDLE_POLLS=3                                                        │ │
+│ │  51 +IDLE_POLLS=4                                                        │ │
+│ ╰──────────────────────────────────────────────────────────────────────────╯ │
+│ Do you want to make this edit to watchdog.sh?                                │
+│ ❯ 1. Yes                                                                     │
+│   2. Yes, allow all edits during this session (shift+tab)                    │
+│   3. No, and tell Claude what to do differently (esc)                        │
+╰──────────────────────────────────────────────────────────────────────────────╯

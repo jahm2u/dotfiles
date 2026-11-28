@@ -204,7 +204,10 @@ ONLY when one needs you, which Monitor turns into a wake-up.
 It distinguishes states that look identical in the log, and stays silent on `BUSY`:
 `STALLED` (prompt holds unsubmitted text -- emitted at once, because that builder will never
 resume unaided), `IDLE` (bare prompt for several polls -- often legitimate, so it waits),
-`GONE` (surface unreadable). It never types into a builder: resubmitting stale text blind is
+`GONE` (surface unreadable), `PROMPT` (a permission, exit or menu dialog waiting for a key --
+emitted at once, then every 15th poll it stays up), and `STALE <min>m` (no report in the ledger log
+for over `--stale-minutes`, default 45, and no live turn on screen: a leftover background shell or a
+bare prompt is not progress; a live turn stays silent `BUSY` however long it runs). It never types into a builder: resubmitting stale text blind is
 how an orchestrator reruns a command nobody checked.
 
 **On every `IDLE`, `peek.sh` at once and say in one line what the builder is waiting on.** An
