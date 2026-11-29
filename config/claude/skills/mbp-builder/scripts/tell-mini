@@ -39,18 +39,24 @@ queue_or_fail() {
 }
 pick=$(orca_cli terminal list --json | REPO="$REPO" MINI_TERM="${MINI_TERM:-}" python3 -c '
 import json, os, sys
-ts = [t for t in json.load(sys.stdin)["result"]["terminals"] if not t.get("orphaned")]
+every = json.load(sys.stdin)["result"]["terminals"]
 pin = os.environ["MINI_TERM"]
-pinned = [t for t in ts if pin and t["handle"] == pin]
-gone = "pin-gone" if pin and not pinned else ""
-if pinned:
-    ts = pinned
-else:
+gone = ""
+def choose(ts):
+    global gone
+    pinned = [t for t in ts if pin and t["handle"] == pin]
+    gone = "pin-gone" if pin and not pinned else ""
+    if pinned:
+        return pinned
     # No pin, or the pinned tab was closed (an orchestrator restarted in a new tab): the Claude tabs of the repo,
     #   "orchestrator" tabs first (builder tabs share the repo path), then the most recent output.
     ts = [t for t in ts if t.get("worktreePath", "").rstrip("/").endswith("/" + os.environ["REPO"])
           and t.get("agentIdentity") == "claude"]
     ts.sort(key=lambda t: ("orchestrator" in (t.get("title") or ""), t.get("lastOutputAt") or 0), reverse=True)
+    return ts
+# Live tabs first. After a desktop-session restart Orca marks a running tab orphaned=true (2026-11-29, 12:03Z):
+#   with no live Claude tab for the repo, fall back to an orphaned one rather than failing.
+ts = choose([t for t in every if not t.get("orphaned")]) or choose(every)
 if not ts:
     sys.exit(0)
 t = ts[0]
