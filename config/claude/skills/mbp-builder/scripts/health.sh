@@ -10,7 +10,7 @@ set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
 min_free=${MBP_MIN_FREE:-20} max_swap_mb=${MBP_MAX_SWAP_MB:-4096} max_load_per_core=${MBP_MAX_LOAD_PER_CORE:-2}
-max_builders=${MBP_MAX_BUILDERS:-10} max_claude=${MBP_MAX_CLAUDE:-30}
+max_builders=${MBP_MAX_BUILDERS:-10} max_claude=${MBP_MAX_CLAUDE:-36}
 while [ $# -gt 0 ]; do
   case "$1" in
     --min-free) min_free=$2; shift 2 ;;
