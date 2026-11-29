@@ -57,7 +57,7 @@ since reports are typed into its tab.
    - What it does:
      - installs `~/builders/bin/{mbb,claude-builder.sh}` on the MBP;
      - runs `scripts/health.sh` and refuses when any limit is hit: free memory under 20% (`--min-free`), swap
-       over 4096 MB, 5-minute load over 2 per core, 10 or more `🔨` builder workspaces, or 30 or more `claude`
+       over 4096 MB, 5-minute load over 2 per core, 10 or more `🔨` builder workspaces, or 36 or more `claude`
        processes. A number it cannot read is a refusal. `MBP_MAX_BUILDERS`, `MBP_MAX_CLAUDE`,
        `MBP_MAX_SWAP_MB` and `MBP_MAX_LOAD_PER_CORE` override the limits. It exists because the MBP kernel-panicked
        on 2026-11-27 (watchdogd starved at 100% of the compressor's segment limit, 38 swapfiles, ~29 Claude
