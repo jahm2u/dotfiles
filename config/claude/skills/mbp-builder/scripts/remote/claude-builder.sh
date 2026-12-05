@@ -27,8 +27,8 @@ export MBP_BUILDER="$slug" MBP_BUILDER_POOL="$pool" MBP_BUILDER_IPM="$ipm"
 unset key
 case "$ipm" in
   on) export IPM_WORKER_SLUG="$slug"
-      exec "$(command -v claude)" --dangerously-skip-permissions ;;
+      exec "$(command -v claude)" --effort medium --dangerously-skip-permissions ;;
   off) unset IPM_WORKER_SLUG || true
-      exec "$(command -v claude)" --dangerously-skip-permissions --settings '{"enabledPlugins":{"ipm@ipmedia-skills":false}}' ;;
+      exec "$(command -v claude)" --effort medium --dangerously-skip-permissions --settings '{"enabledPlugins":{"ipm@ipmedia-skills":false}}' ;;
   *) echo "claude-builder.sh: ipm must be on or off" >&2; exit 2 ;;
 esac

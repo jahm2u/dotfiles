@@ -7,7 +7,7 @@ description: Delegate one scoped piece of work to a fresh Claude builder running
 
 You are the **orchestrator**: the long-lived session the human talks to. You never implement
 in a builder's worktree yourself. You write a small bmad-build spec, spawn a **builder**
-(a separate `claude` process in its own cmux workspace + git worktree, Opus, `--dangerously-skip-permissions`),
+(a separate `claude` process in its own cmux workspace + git worktree, Sonnet at medium effort, `--dangerously-skip-permissions`),
 answer its questions, decide when it merges, and then run the **trash collector**.
 
 Three skills, one loop:
@@ -22,7 +22,7 @@ Scripts live in `~/.claude/skills/cmux-orchestrator/scripts/` (`S=` below):
 
 ```bash
 S=~/.claude/skills/cmux-orchestrator/scripts
-$S/spawn.sh --slug <slug> --spec <drafted-spec.md> [--issue N] [--model 'opus[1m]'] [--effort low|medium|high|xhigh|max] [--mode auto]
+$S/spawn.sh --slug <slug> --spec <drafted-spec.md> [--issue N] [--model 'sonnet[1m]'] [--effort low|medium|high|xhigh|max] [--mode auto]
 $S/tell.sh  <slug> "<one line>"     # type into the builder's prompt and submit
 $S/peek.sh  <slug> [lines]          # read the builder's screen (default 40 lines)
 $S/ls.sh    [--mine] [slug]         # every builder + its REAL state, or one builder's full log
@@ -152,8 +152,8 @@ Five builders running full suites at once got one suite OOM-killed, and the load
 on a shared Mini times the mux CLIs out. So wait and collect a finished builder first. `--force`
 spawns anyway and writes `BF_FORCED=1` into the ledger.
 
-Defaults: base `origin/main`, model `opus[1m]` (Opus 5 with the 1M window; bare `opus` is the
-standard window), permission mode `yolo`, i.e. `--dangerously-skip-permissions` (Jeff, 2026-10-25:
+Defaults: base `origin/main`, model `sonnet[1m]` at `--effort medium` (Jeff, 2026-12-04, after the docs-ipm
+Sonnet-vs-Opus trial; `--model 'opus[1m]' --effort high` when you want Opus), permission mode `yolo`, i.e. `--dangerously-skip-permissions` (Jeff, 2026-10-25:
 "all builders should be launched with the yolo dangerous permissions thing"; the auto-mode classifier
 had refused a builder's own ux-evidence launch as "[Auto-Mode Bypass]"; `--mode auto` opts back), a pre-approved allow-list (`~/.claude/skills/cmux-builder/builder-settings.json`:
 report.sh, git, gh, node/npm/npx, cmux, read-only shell; force-push, hard reset, ssh and `rm -rf`
@@ -387,7 +387,7 @@ confirms the issue closed, and reports `merged` then `done`. Then run `/cmux-tra
 
 ### 6. When it goes wrong
 
-- Builder process died (workspace shows a shell prompt): the worktree and branch are intact. Either `cmux send --workspace <ws> "claude --model opus --dangerously-skip-permissions --continue"` (herdr: `herdr pane run <BF_BUILDER_SURFACE> "claude --model opus --dangerously-skip-permissions --continue"`) to resume the same session in place, or collect and respawn.
+- Builder process died (workspace shows a shell prompt): the worktree and branch are intact. Either `cmux send --workspace <ws> "claude --model '<BF_MODEL>' --effort <BF_EFFORT> --dangerously-skip-permissions --continue"` (herdr: `herdr pane run <BF_BUILDER_SURFACE> "claude --model '<BF_MODEL>' --effort <BF_EFFORT> --dangerously-skip-permissions --continue"`), values from the ledger, to resume the same session in place, or collect and respawn.
 - Watchdog says `<slug> DRIFT -- pid N is not the builder its ledger launched: ...`: the running claude has a different `--model`, mode or route from its ledger. The usual cause is a machine restart: herdr restores the pane by typing a bare `claude --resume <id>` into a fresh login shell, which has no `--model`, no bypass and cg's Kimi sticky (2026-11-20, both builders ran as k3.1-pro for ~40 minutes). Run `ORCH_PEER=<your ListAgents name> scripts/resume.sh <slug>` from the primary checkout in a pane on the Claude pool. Under herdr it asks the drifted claude to exit, resumes the same conversation with the ledger's flags and your route, and fails unless the new process passes the same check. Treat what the builder did while drifted as unverified: have it re-check its diff and gates before the PR.
 - Builder's worktree is gone (machine restart wiped it, or it was collected by mistake) but its branch is on origin and its transcript exists: `ORCH_PEER=<your ListAgents name> scripts/resume.sh <slug> [<session-id>]` recreates the worktree at the same path, restores the ledger from the archive pointed at you, and opens a 🔨 tab running `claude --resume` in the builder's own conversation (Orca), or types it into the builder's own pane (herdr). Then SendMessage it what happened and its next step. `collect.sh --force` no longer deletes the remote branch of an unmerged PR, so this path stays open.
 - You want to stop it: `tell.sh <slug> stop` (it reports `failed` and idles), then collect.

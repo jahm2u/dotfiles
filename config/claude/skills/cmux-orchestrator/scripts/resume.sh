@@ -30,7 +30,7 @@ SRC_LEDGER=$CM/$SLUG.env; [ -f "$SRC_LEDGER" ] || SRC_LEDGER=$ARCH/ledger.env
 [ -f "$SRC_LEDGER" ] || bf_die "no ledger for $SLUG (neither $CM/$SLUG.env nor $ARCH/ledger.env)"
 get() { sed -n "s/^$1=//p" "$SRC_LEDGER" | head -1 | sed "s/^'//; s/'$//"; }
 BRANCH=$(get BF_BRANCH); WT=$(get BF_WORKTREE); SPEC=$(get BF_SPEC); ISSUE=$(get BF_ISSUE)
-MCP=$(get BF_MCP); MODEL=$(get BF_MODEL); MODE=$(get BF_MODE); BMAD_ROOT=$(get BF_BMAD_ROOT)
+MCP=$(get BF_MCP); MODEL=$(get BF_MODEL); EFFORT=$(get BF_EFFORT); MODE=$(get BF_MODE); BMAD_ROOT=$(get BF_BMAD_ROOT)
 ADD_DIRS=$(get BF_ADD_DIRS)
 : "${MODEL:=opus[1m]}" "${MODE:=yolo}"
 PEER=${ORCH_PEER:?set ORCH_PEER to the ListAgents name of this session}
@@ -79,6 +79,7 @@ if [ "${MCP:-none}" = none ]; then
     || { rm -f "$NOMCP_SETTINGS.$$"; echo "WARNING: could not write $NOMCP_SETTINGS; builder keeps the context-mode hook and cannot run gradle" >&2; }
 fi
 FLAGS="--model '$MODEL'"
+[ -z "$EFFORT" ] || FLAGS+=" --effort $EFFORT"
 if [ "$MODE" = yolo ]; then FLAGS+=" --dangerously-skip-permissions"; else FLAGS+=" --permission-mode $MODE"; fi
 FLAGS+=" --settings $SETTINGS"
 [ "${MCP:-none}" = none ] && FLAGS+=" --strict-mcp-config"
