@@ -153,7 +153,7 @@ on a shared Mini times the mux CLIs out. So wait and collect a finished builder 
 spawns anyway and writes `BF_FORCED=1` into the ledger.
 
 Defaults: base `origin/main`, model `sonnet[1m]` at `--effort medium` (Jeff, 2026-12-04, after the docs-ipm
-Sonnet-vs-Opus trial; `--model 'opus[1m]' --effort high` when you want Opus), permission mode `yolo`, i.e. `--dangerously-skip-permissions` (Jeff, 2026-10-25:
+Sonnet-vs-Opus trial; `--model 'opus[1m]' --effort high` when you want Opus). **Opus exception:** use Opus for a bug whose ticket proposes its own fix or names specific paths in money, permission or concurrency code; both Opus wins in the trial were bugs where the ticket told only part of the story, and that spec's Intent gets the line "Treat the ticket's fix as a proposal. Find every path that does this before you plan." Permission mode `yolo`, i.e. `--dangerously-skip-permissions` (Jeff, 2026-10-25:
 "all builders should be launched with the yolo dangerous permissions thing"; the auto-mode classifier
 had refused a builder's own ux-evidence launch as "[Auto-Mode Bypass]"; `--mode auto` opts back), a pre-approved allow-list (`~/.claude/skills/cmux-builder/builder-settings.json`:
 report.sh, git, gh, node/npm/npx, cmux, read-only shell; force-push, hard reset, ssh and `rm -rf`
