@@ -7,7 +7,7 @@ single-goal change to a fresh Claude in its own git worktree and cmux workspace,
 control over cmux:
 
 - `/cmux-orchestrator` -- write a bmad-build plan (Intent + Boundaries only, from `plan-template.md`), `scripts/spawn.sh`
-  it (`--model 'opus[1m]'`, Opus 5 with the 1M window; `--dangerously-skip-permissions` by default (Jeff 2026-10-25: "all builders should be launched with the yolo dangerous permissions thing"; `--mode auto` opts back); branch off `origin/main`, worktree at
+  it (`--model 'sonnet[1m]' --effort medium` by default since 4 Dec 2026; `--model 'opus[1m]'` only for a bug whose ticket proposes its own fix or names paths in money, permission or concurrency code, with the spec line "Treat the ticket's fix as a proposal. Find every path that does this before you plan."; `--dangerously-skip-permissions` by default (Jeff 2026-10-25: "all builders should be launched with the yolo dangerous permissions thing"; `--mode auto` opts back); branch off `origin/main`, worktree at
   `.claude/worktrees/wt-<slug>`), then supervise: builder messages arrive in YOUR prompt as
   `[builder <slug>] <phase>: ...`; answer with `scripts/tell.sh <slug> "..."`, look with
   `scripts/peek.sh`, list with `scripts/ls.sh`. You decide when it merges.
@@ -38,6 +38,15 @@ backend per builder (absent = cmux), so cmux builders and herdr builders coexist
 **Orca too:** run the orchestrator from an Orca.app terminal (`TERM_PROGRAM=Orca`) and builders
 become `🔨 <slug>` Orca terminal tabs in the orchestrator's Orca worktree (`BF_MUX=orca`); phases
 show in the tab title. lib.sh's `bf_orca` calls the app's bundled CLI, since `/usr/local/bin/orca` is broken.
+
+# Stalled sessions and route changes (`/session-doctor`)
+
+When sessions stall (429s, a gateway seat out of quota or credits), after `cg on`/`cg off`, or
+when tabs pile up, run `/session-doctor`. `scan.py` is read-only and lists every Orca session
+with its route, last-turn error, context and role, plus dead tabs, old-route daemons and
+leftover ledgers. `restart.sh` resumes one session in a new tab with the same conversation,
+model and flags, re-points builder ledgers, and nudges it to continue. Restart orchestrators
+before their builders. A process keeps the route it started with until it is restarted.
 
 # Gemini API key (machine-wide)
 

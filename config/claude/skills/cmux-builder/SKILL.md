@@ -86,6 +86,12 @@ there to approve; `collect.sh` appends your file to it at teardown. Add `--set w
 only when the spec says so (default `auto` picks by size). `bmad-build-auto` (never asks, halts
 `blocked`) is NOT what you run: the orchestrator is present, and the checkpoints below are the point.
 
+**No first commit without an approved plan.** A `draft` spec always goes through the
+`[A] Approve | [E] Edit` halt as a `checkpoint` report, however obvious the plan looks, and you
+write no code and make no commit until `[orchestrator] A` (or an edit you then applied) comes back.
+Only a spec that arrives as `ready-for-dev` counts as approved already. In the 5 Dec 2026 bake-off,
+builders that skipped this halt shipped plans nobody had read.
+
 At EVERY point where bmad-build says HALT and ask the human — the approve/edit checkpoint, the
 split/keep question, an intent gap, a finding too big to patch, a loop that exceeded its budget
 — you do NOT answer it yourself. You:
@@ -219,6 +225,14 @@ background (`run_in_background`), never in a foreground sleep loop. `--reviewer 
 (repeatable, or `PR_WATCH_REQUIRE_WORKFLOWS="A,B"`) holds the PR at `WAITING` until that workflow has a
 green check on the head, so a head where only guard workflows ran is never green (BabaFlow#5640); it
 requires nothing by default.
+
+**Right after `pr-open`, arm your own watch.** Besides `pr-watch.sh`, start a `Monitor` that prints
+one line per event on the PR: each check run reaching a conclusion (success, failure, cancelled,
+timed out), and each new review or comment from `coelhinho-ai` or `coderabbitai`. It must also
+print when a check sits queued or in progress past its usual time, so a hang shows up as a line
+and not as silence. A pending check is not green. Never sit idle on a `pr-watch.sh --wait` that has
+stopped printing: if neither it nor the Monitor has said anything new in 15 minutes, read the
+PR yourself (`gh pr checks <N>`, `gh pr view <N> --comments`) and act or report `blocked`.
 
 Each round: `report.sh review-round "round k: <blocking> blocking / <minor> minor"`. Fix every major+
 at the root cause inside the spec's boundaries; sub-major findings are acknowledged, not fixed,
