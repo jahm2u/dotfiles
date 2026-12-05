@@ -1,7 +1,7 @@
 #!/bin/bash
 # launch.sh: start a builder on the MBP in herdr session `builders`, in its own worktree of a separate clone.
 # usage: launch.sh --repo owner/repo --slug <slug> --branch <branch> --brief <file>
-#                  [--orchestrator <name>] [--model claude-opus-5-5] [--report-term <orca handle>]
+#                  [--orchestrator <name>] [--model claude-sonnet-5-5] [--report-term <orca handle>]
 #                  [--report-repo <tell-mini repo>] [--report-host <mbp's ssh alias for this Mac>]
 #                  [--pool mp|tp (default: mp for jeffheartmp/meupatrocinio repos, tp otherwise)]
 #                  [--ipm on|off (default: on for MP repos, off otherwise; off disables the ipm plugin and its
@@ -10,7 +10,7 @@
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
-repo="" slug="" branch="" brief="" orch="the orchestrator" model="claude-opus-5-5"
+repo="" slug="" branch="" brief="" orch="the orchestrator" model="claude-sonnet-5-5"
 term="${ORCA_TERMINAL_HANDLE:-}" report_repo="" report_host="" pool="" ipm="" rules="" min_free=20 venv=1
 while [ $# -gt 0 ]; do
   case "$1" in

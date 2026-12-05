@@ -48,7 +48,7 @@ since reports are typed into its tab.
    scripts/launch.sh --repo jeffheartmp/hive-paid-traffic --slug ai-1725-ability-gate \
      --branch mc-console-r1b-14-ability-gate --brief /path/brief.md --orchestrator discus-1f
    ```
-   - Optional: `--model claude-opus-5-5`, `--report-term <Orca handle>` (defaults to `$ORCA_TERMINAL_HANDLE`),
+   - Optional: `--model claude-opus-5-5` (default `claude-sonnet-5-5`, effort medium), `--report-term <Orca handle>` (defaults to `$ORCA_TERMINAL_HANDLE`),
      `--report-host <the MBP's ssh alias for this Mac>` (defaults from `hostname`: Mini-2024 → `mini-2024`,
      ws-Mac-mini → `mini`; `MBP_REPORT_HOST` overrides). Launch refuses before creating anything unless the MBP
      can ssh to that host and find `tell-mini` there,
