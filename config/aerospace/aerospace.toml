@@ -1,6 +1,10 @@
 # Place a copy of this config to ~/.aerospace.toml
 # After that, you can edit ~/.aerospace.toml to your liking
 
+config-version = 2
+# v2 no longer infers persistent workspaces from keyboard bindings.
+persistent-workspaces = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+
 # You can use it to add commands that run after AeroSpace startup.
 # Available commands : https://nikitabobko.github.io/AeroSpace/commands
 after-startup-command = [
@@ -194,4 +198,17 @@ run = 'layout floating'
 
 [[on-window-detected]]
 if.app-id = 'com.google.chrome.for.testing'
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'com.ajudaduda.duda-chrome'
+run = 'layout floating'
+
+# Multilogin and its Mimic browser profiles stay floating
+[[on-window-detected]]
+if.app-id = 'yt.desktop-mlx.desktop'
+run = 'layout floating'
+
+[[on-window-detected]]
+if.app-id = 'org.chromium.Chromium'
 run = 'layout floating'

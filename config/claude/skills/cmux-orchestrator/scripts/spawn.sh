@@ -3,7 +3,7 @@
 #
 # Usage:
 #   spawn.sh --slug <kebab-slug> --spec <path-to-drafted-spec.md> [--issue <N>] \
-#            [--base origin/main] [--model opus[1m]] [--effort low|medium|high|xhigh|max] [--mode yolo|auto|acceptEdits] [--focus] [--spec-dir _bmad-output/implementation-artifacts] [--mcp none|full] [--place tab|workspace] [--group repo|mine|none]
+#            [--base origin/main] [--model sonnet[1m]] [--effort low|medium|high|xhigh|max] [--mode yolo|auto|acceptEdits] [--focus] [--spec-dir _bmad-output/implementation-artifacts] [--mcp none|full] [--place tab|workspace] [--group repo|mine|none]
 #            [--bmad-root <dir>] [--add-dir <dir>]... [--force]
 #
 # BMAD root: the nearest ancestor of the primary checkout (itself included) that carries the new
@@ -15,7 +15,7 @@
 #
 # What it does (idempotent per slug: refuses if a ledger already exists):
 #   1. git worktree add .claude/worktrees/wt-<slug> -b <branch> --no-track <base>   (Rule 20)
-#   2. symlink node_modules + admin-app/node_modules from the primary checkout
+#   2. APFS-clone node_modules, admin-app/ and apps/caio-web/api/ node_modules from the primary (never symlink)
 #   3. copy the spec into the worktree's _bmad-output/implementation-artifacts/spec-<slug>.md
 #   4. write the ledger  _bmad/handoff/cmux/<slug>.env
 #   5. cmux new-workspace (env BF_* set) running `claude --model <m> --permission-mode <mode> /cmux-builder`
@@ -38,7 +38,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck disable=SC1091
 . "$HERE/lib.sh"
 
-SLUG="" SPEC="" ISSUE="" BASE="origin/main" MODEL="opus[1m]" EFFORT="" MODE="yolo" FOCUS="false" MCP="none" GROUP="repo" PLACE="tab" SPEC_DIR="_bmad-output/implementation-artifacts" BMAD_ROOT="" ORCH_PEER="${BF_ORCH_PEER:-}" FORCE=0
+SLUG="" SPEC="" ISSUE="" BASE="origin/main" MODEL="sonnet[1m]" EFFORT="medium" MODE="yolo" FOCUS="false" MCP="none" GROUP="repo" PLACE="tab" SPEC_DIR="_bmad-output/implementation-artifacts" BMAD_ROOT="" ORCH_PEER="${BF_ORCH_PEER:-}" FORCE=0
 ADD_DIRS=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -152,6 +152,68 @@ if [ -n "$ISSUE" ]; then
 else BRANCH="feat/${SLUG}"; fi
 git -C "$ROOT" show-ref --verify --quiet "refs/heads/$BRANCH" && bf_die "branch already exists: $BRANCH"
 
+# Gateway routing, PER PANE. A builder routes the way the pane that spawned it routes:
+# the MP hives export their own ANTHROPIC_* (their gateway, their key, their model
+# names) into each seat's shell, so if this shell carries them they are passed through
+# verbatim. Only a shell with no routing of its own falls back to `cg env`, which prints
+# this machine's stored key + pool as exports (no settings.json write). Nothing is
+# written globally: an `env` block in ~/.claude/settings.json beats a shell export, so
+# a global `cg on` on a box that also hosts hive seats would silently redirect them --
+# which is why such a box runs `cg off` and relies on this instead. Values never reach
+# the ledger or the log; the key must not end up in a file.
+GW_VARS=(ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS ANTHROPIC_MODEL
+         ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL
+         ANTHROPIC_DEFAULT_FABLE_MODEL CLAUDE_CODE_SUBAGENT_MODEL CG_ACTIVE CG_KEY_FILE CG_URL)
+GW_SRC=""
+if [ -n "${ANTHROPIC_BASE_URL:-}" ]; then GW_SRC="this pane's exports"
+  if [ -z "${CG_URL:-}" ] && [[ "$ANTHROPIC_BASE_URL" =~ ^https?://[^/]+/?$ ]]; then CG_URL=${ANTHROPIC_BASE_URL%/}; fi
+elif GW_CG=$(command -v tpcg || command -v cg) && GW_OUT=$($GW_CG env); then eval "$GW_OUT"; GW_SRC="$GW_CG env"
+  # Pin CG_URL to the URL cg just chose, so every cg the builder runs later (cg codex, and
+  # codex-review.sh's review tab) routes to the SAME place. Without it, a builder moved to
+  # another URL failed cg codex's ANTHROPIC_BASE_URL == CG_URL check and fell back to plain
+  # codex -> 401 (kev-client-keys, 2026-10-08). herdr tabs cannot reach the LAN address
+  # (macOS Local Network privacy, EHOSTUNREACH) but can reach tailscale, so the Mac's
+  # ~/.config/claude-gateway/base points at http://claude-gateway:3457.
+  CG_URL=${CG_URL:-$ANTHROPIC_BASE_URL}
+fi   # cg env says on stderr why it refused (tpcg on a Mac where IPMedia's cg owns the name)
+GH_OWNER=$(git -C "$ROOT" remote get-url origin 2>/dev/null | sed -nE 's#.*github\.com[:/]([^/]+)/.*#\1#p')
+# A builder asked for a Claude model must not inherit a Kimi route: /kimi answers every model as
+# Kimi, so on 2026-11-01 and again on 2026-11-14 builders spawned with opus[1m] ran as k3.1-pro and
+# their codex review called /kimi/backend-api/codex (404). The Kimi sticky belongs to the MP hives
+# (Jeff 2026-11-01), so a jahm2u repo refuses and any other repo is warned. To run a builder on
+# Kimi on purpose, pass the Kimi model with --model.
+is_claude_model() { [[ "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" =~ claude|opus|sonnet|haiku|fable ]]; }
+GW_KIMI=""
+if [ -n "$GW_SRC" ] && is_claude_model "$MODEL"; then
+  [[ "${ANTHROPIC_BASE_URL:-}" =~ /kimi/?$ ]] && GW_KIMI="ANTHROPIC_BASE_URL=$ANTHROPIC_BASE_URL"
+  for v in ANTHROPIC_MODEL ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL \
+           ANTHROPIC_DEFAULT_FABLE_MODEL CLAUDE_CODE_SUBAGENT_MODEL; do
+    if [ -n "${!v:-}" ] && ! is_claude_model "${!v}"; then GW_KIMI="$GW_KIMI${GW_KIMI:+, }$v=${!v}"; fi
+  done
+fi
+if [ -n "$GW_KIMI" ]; then
+  GW_KIMI_MSG="'$SLUG' asked for $MODEL but the route from $GW_SRC is not Claude ($GW_KIMI), so it would run on Kimi. Export the Claude pool for this repo in this shell (ANTHROPIC_BASE_URL, ANTHROPIC_API_KEY, CG_URL; unset the model variables) and spawn again, or pass the Kimi model with --model to mean it."
+  [ "$GH_OWNER" = jahm2u ] && bf_die "refusing to spawn $GW_KIMI_MSG"
+  echo "WARNING: $GW_KIMI_MSG" >&2
+fi
+GW_ENVS=()
+for v in "${GW_VARS[@]}"; do [ -n "${!v:-}" ] && GW_ENVS+=(--env "$v=${!v}"); done
+# IPMedia's cg.sh, sourced by every interactive zsh, re-activates its cached pool when its
+# sticky file exists and CG_ACTIVE is unset -- overwriting the ANTHROPIC_* the pane was created
+# with and pinning every model to the saved Kimi default. On 2026-11-01 two builders spawned
+# with opus[1m] from a TP-pool pane ran as k3.1-pro on /kimi. cg.sh keeps a preset
+# CG_STICKY_FILE, so a builder pane that inherits routing points it at a file that never exists.
+[ -n "$GW_SRC" ] && GW_ENVS+=(--env "CG_STICKY_FILE=$HOME/.config/claude-gateway/.sticky-off-for-builders")
+if [ -z "${GH_TOKEN:-}" ] && [ -n "$GH_OWNER" ] && GH_PIN=$(gh auth token --user "$GH_OWNER" 2>/dev/null); then
+  GH_TOKEN=$GH_PIN
+fi
+if [ -n "${GH_TOKEN:-}" ]; then
+  GW_ENVS+=(--env "GH_TOKEN=$GH_TOKEN")
+  echo "==> gh for the builder pinned to ${GH_OWNER:-the caller GH_TOKEN}"
+fi
+[ -n "$GW_SRC" ] && echo "==> gateway env for the builder from $GW_SRC (${ANTHROPIC_BASE_URL%%/teamclaude*})" \
+  || echo "==> no gateway env in this pane and no cg key: the builder uses its own login / global settings"
+
 echo "==> fetching $BASE"
 git -C "$ROOT" fetch -q origin
 echo "==> git worktree add $WT -b $BRANCH --no-track $BASE"
@@ -164,19 +226,13 @@ echo "==> git worktree add $WT -b $BRANCH --no-track $BASE"
 # sets the branch's own remote ref as upstream.
 git -C "$ROOT" worktree add -q "$WT" -b "$BRANCH" --no-track "$BASE"
 
-echo "==> node_modules symlinks"
-[ -d "$ROOT/node_modules" ] && ln -s "$ROOT/node_modules" "$WT/node_modules"
-[ -d "$ROOT/admin-app/node_modules" ] && ln -s "$ROOT/admin-app/node_modules" "$WT/admin-app/node_modules"
-# ajudaduda's caio-web API keeps its own node_modules (@nestjs/testing lives only there);
-# without the link, three builders on 2026-10-29/30 saw its suites cancel or fail locally.
-# Not apps/duda-mobile: Metro and EAS break on a symlinked node_modules, so builders clone it.
-if [ -d "$ROOT/apps/caio-web/api/node_modules" ] && [ -d "$WT/apps/caio-web/api" ]; then
-  ln -s "$ROOT/apps/caio-web/api/node_modules" "$WT/apps/caio-web/api/node_modules"
-  # A `node_modules/` ignore rule does not match a symlink, so the link showed as untracked
-  # and collect.sh refused the worktree as dirty (972, 2026-10-30). The shared exclude fixes it.
-  EXCL="$(git -C "$ROOT" rev-parse --git-common-dir)/info/exclude"
-  grep -qxF '/apps/caio-web/api/node_modules' "$EXCL" 2>/dev/null || echo '/apps/caio-web/api/node_modules' >> "$EXCL"
-fi
+echo "==> node_modules clones"
+# APFS clones, never symlinks: an npm ci through a link rewrote the PRIMARY's tree for every
+# builder (jahm2u/ajuda-brain issue 400). A clone shares disk blocks until written (~25 s for
+# ajudaduda's 166k files) and is a real dir, so the `node_modules/` ignore rule matches it.
+# caio-web's API keeps its own node_modules (@nestjs/testing lives only there). apps/duda-mobile
+# is left to the builder (real-node-modules.sh), as before.
+bf_clone_node_modules "$ROOT" "$WT" node_modules admin-app/node_modules apps/caio-web/api/node_modules
 
 # Claude Code's file-based memory lives at ~/.claude/projects/<cwd-slug>/memory/, keyed by the
 # CWD, with no git awareness and no fallback to the parent repo. A worktree is a different cwd,
@@ -280,6 +336,30 @@ MCPFLAG=""; [ "$MCP" = "none" ] && MCPFLAG="--strict-mcp-config"
 # pre-approved through a settings file so routine work never stops on a permission prompt in
 # ANY mode; force-push, hard reset, ssh and rm -rf stay denied there.
 SETTINGS="$HOME/.claude/skills/cmux-builder/builder-settings.json"
+# An MCP-free builder also runs without the context-mode plugin: its PreToolUse hook redirects
+# gradle/maven/curl to ctx_execute whenever ANY session on the machine has the MCP server up, and a
+# --strict-mcp-config builder has no such tool, so the build is refused (Jeff 2026-11-13: allow
+# build tools for builders). The variant is regenerated from the base file on every launch.
+# It turns off EVERY plugin this machine or the worktree knows, not only context-mode: an
+# interactive claude (2.1.326) drops the --agents definitions as soon as any plugin loads
+# (marketplace, project or --plugin-dir), so one enabled plugin costs the builder ux-evidence,
+# frame-reviewer and ux-lift. Print mode keeps them, which is why a `claude -p` probe looks fine.
+if [ "$MCP" = none ]; then
+  NOMCP_SETTINGS="${SETTINGS%.json}.nomcp.json"
+  PLUGIN_SRCS=()
+  for f in "$HOME/.claude/settings.json" "$HOME/.claude/plugins/installed_plugins.json" \
+           "$WT/.claude/settings.json" "$WT/.claude/settings.local.json"; do
+    [ -f "$f" ] && jq -e . "$f" >/dev/null 2>&1 && PLUGIN_SRCS+=("$f")
+  done
+  jq -s '(map((.enabledPlugins // {}) + (.plugins // {}) | keys) | add) as $known
+         | .[0] | .enabledPlugins = (reduce $known[] as $k ({}; .[$k] = false))
+         | .enabledPlugins["context-mode@context-mode"] = false' \
+    "$SETTINGS" ${PLUGIN_SRCS[@]+"${PLUGIN_SRCS[@]}"} > "$NOMCP_SETTINGS.$$" \
+    && mv "$NOMCP_SETTINGS.$$" "$NOMCP_SETTINGS" && SETTINGS="$NOMCP_SETTINGS" \
+    || { rm -f "$NOMCP_SETTINGS.$$"; echo "WARNING: could not write $NOMCP_SETTINGS; builder keeps its plugins, so it cannot run gradle and loses the --agents helpers (ux-evidence, frame-reviewer, ux-lift)" >&2; }
+else
+  echo "NOTE: --mcp $MCP keeps the plugins on, and an interactive claude with any plugin loaded drops --agents: this builder will NOT have ux-evidence, frame-reviewer or ux-lift" >&2
+fi
 case "$MODE" in
   yolo) MODEFLAG="--dangerously-skip-permissions";;   # trusted spec in its isolated worktree: no prompts at all
   *)    MODEFLAG="--permission-mode $MODE";;
@@ -293,48 +373,6 @@ AGENTS_PY="$HOME/.claude/skills/ux-video-review/scripts/agents_json.py"
 AGENTSFLAG=""; [ -f "$AGENTS_PY" ] && AGENTSFLAG=" --agents \"\$(python3 '$AGENTS_PY')\""
 CLAUDE_CMD="claude --model '$MODEL'$EFFORTFLAG $MODEFLAG --settings $SETTINGS $MCPFLAG$AGENTSFLAG$ADDDIRSTR -- '/cmux-builder'"
 
-# Gateway routing, PER PANE. A builder routes the way the pane that spawned it routes:
-# the MP hives export their own ANTHROPIC_* (their gateway, their key, their model
-# names) into each seat's shell, so if this shell carries them they are passed through
-# verbatim. Only a shell with no routing of its own falls back to `cg env`, which prints
-# this machine's stored key + pool as exports (no settings.json write). Nothing is
-# written globally: an `env` block in ~/.claude/settings.json beats a shell export, so
-# a global `cg on` on a box that also hosts hive seats would silently redirect them --
-# which is why such a box runs `cg off` and relies on this instead. Values never reach
-# the ledger or the log; the key must not end up in a file.
-GW_VARS=(ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS ANTHROPIC_MODEL
-         ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL
-         ANTHROPIC_DEFAULT_FABLE_MODEL CLAUDE_CODE_SUBAGENT_MODEL CG_ACTIVE CG_KEY_FILE CG_URL)
-GW_SRC=""
-if [ -n "${ANTHROPIC_BASE_URL:-}" ]; then GW_SRC="this pane's exports"
-  if [ -z "${CG_URL:-}" ] && [[ "$ANTHROPIC_BASE_URL" =~ ^https?://[^/]+/?$ ]]; then CG_URL=${ANTHROPIC_BASE_URL%/}; fi
-elif GW_CG=$(command -v tpcg || command -v cg) && GW_OUT=$($GW_CG env); then eval "$GW_OUT"; GW_SRC="$GW_CG env"
-  # Pin CG_URL to the URL cg just chose, so every cg the builder runs later (cg codex, and
-  # codex-review.sh's review tab) routes to the SAME place. Without it, a builder moved to
-  # another URL failed cg codex's ANTHROPIC_BASE_URL == CG_URL check and fell back to plain
-  # codex -> 401 (kev-client-keys, 2026-10-08). herdr tabs cannot reach the LAN address
-  # (macOS Local Network privacy, EHOSTUNREACH) but can reach tailscale, so the Mac's
-  # ~/.config/claude-gateway/base points at http://claude-gateway:3457.
-  CG_URL=${CG_URL:-$ANTHROPIC_BASE_URL}
-fi   # cg env says on stderr why it refused (tpcg on a Mac where IPMedia's cg owns the name)
-GW_ENVS=()
-for v in "${GW_VARS[@]}"; do [ -n "${!v:-}" ] && GW_ENVS+=(--env "$v=${!v}"); done
-# IPMedia's cg.sh, sourced by every interactive zsh, re-activates its cached pool when its
-# sticky file exists and CG_ACTIVE is unset -- overwriting the ANTHROPIC_* the pane was created
-# with and pinning every model to the saved Kimi default. On 2026-11-01 two builders spawned
-# with opus[1m] from a TP-pool pane ran as k3.1-pro on /kimi. cg.sh keeps a preset
-# CG_STICKY_FILE, so a builder pane that inherits routing points it at a file that never exists.
-[ -n "$GW_SRC" ] && GW_ENVS+=(--env "CG_STICKY_FILE=$HOME/.config/claude-gateway/.sticky-off-for-builders")
-GH_OWNER=$(git -C "$ROOT" remote get-url origin 2>/dev/null | sed -nE 's#.*github\.com[:/]([^/]+)/.*#\1#p')
-if [ -z "${GH_TOKEN:-}" ] && [ -n "$GH_OWNER" ] && GH_PIN=$(gh auth token --user "$GH_OWNER" 2>/dev/null); then
-  GH_TOKEN=$GH_PIN
-fi
-if [ -n "${GH_TOKEN:-}" ]; then
-  GW_ENVS+=(--env "GH_TOKEN=$GH_TOKEN")
-  echo "==> gh for the builder pinned to ${GH_OWNER:-the caller GH_TOKEN}"
-fi
-[ -n "$GW_SRC" ] && echo "==> gateway env for the builder from $GW_SRC (${ANTHROPIC_BASE_URL%%/teamclaude*})" \
-  || echo "==> no gateway env in this pane and no cg key: the builder uses its own login / global settings"
 
 BUILDER_WS="" BUILDER_SURFACE="" GROUP_REF=""
 if [ "$MUX" = orca ]; then
@@ -347,6 +385,7 @@ if [ "$MUX" = orca ]; then
   [ "$PLACE" = tab ] || echo "NOTE: --place $PLACE is ignored under Orca; the builder is a tab" >&2
   ENVF=$(mktemp "${TMPDIR:-/tmp}/bf-env-$SLUG.XXXXXX"); chmod 600 "$ENVF"
   {
+    echo "unset CLAUDE_CODE_PLUGIN_DIRS"
     for kv in "BF_SLUG=$SLUG" "BF_LEDGER=$LEDGER" "BF_ORCH_WS=$ORCH_WS" "BF_ORCH_SURFACE=$ORCH_SURFACE" \
               "BF_WORKTREE=$WT" "BF_SPEC=$SPEC_IN_WT" "BF_BRANCH=$BRANCH" "BF_ISSUE=$ISSUE" \
               "BF_MUX=orca" "BF_BMAD_ROOT=$BMAD_ROOT"; do

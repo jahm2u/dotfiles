@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
-# pr-watch.sh <N> [--wait] [--timeout-min M] [--reviewer LOGIN]
+# pr-watch.sh <N> [--wait] [--timeout-min M] [--reviewer LOGIN] [--require-workflow NAME]...
 #
 # Repo-agnostic convergence check for the builder's review loop (BabaFlow keeps its own
 # scripts/pr-watch.js, which imports BabaFlow's reviewer service; use that one there).
 #
 # A PR is CONVERGED for its CURRENT head when all three hold:
 #   1. every check on the head is green (pass or skipping; none pending, none failing), and
-#      the latest run of each workflow (per workflow and event) for the head sha has finished (a cancelled run never outranks a non-cancelled one; BabaFlow#4764):
+#      every run for the head sha has finished, and the latest run of each workflow (per workflow and event) is judged (a cancelled run never outranks a non-cancelled one; BabaFlow#4764, #5621):
 #      a run queued with no jobs yet is pending, a finished one with no jobs that did not
 #      succeed is failing, a finished one with jobs is decided by its jobs (jahm2u/BabaFlow#4746).
-#      "Performance budget" is advisory, as in BabaFlow's pr-watch.js; both share one fixture.
+#      No check is advisory, as in BabaFlow's pr-watch.js; both share one fixture (BabaFlow#5662).
+#      Each --require-workflow NAME (repeatable; or PR_WATCH_REQUIRE_WORKFLOWS="A,B") must have a
+#      check that concluded SUCCESS on the head, or it is WAITING: guard workflows alone are not
+#      green (BabaFlow#5640). Default none, so other repos are unaffected; BabaFlow's is "CI/CD Pipeline".
 #   2. the newest review from the reviewer bot is ON the head commit and reports
 #      critical=0 and high=0 (the fleet panel's "critical=N high=N medium=N low=N" line)
 #   3. GitHub does not report the PR as CONFLICTING
@@ -23,12 +26,14 @@
 # Exit: 0 converged, 1 not converged, 2 still waiting (only without --wait, or on timeout).
 set -euo pipefail
 N=${1:?usage: pr-watch.sh <N> [--wait] [--timeout-min M] [--reviewer LOGIN]}; shift
-WAIT=0 TIMEOUT_MIN=60 REVIEWER=${PR_WATCH_REVIEWER:-}
+WAIT=0 TIMEOUT_MIN=60 REVIEWER=${PR_WATCH_REVIEWER:-} REQUIRE_WORKFLOWS=${PR_WATCH_REQUIRE_WORKFLOWS:-}
 while [ $# -gt 0 ]; do case "$1" in
   --wait) WAIT=1; shift;;
   --timeout-min) TIMEOUT_MIN=$2; shift 2;;
   --reviewer) REVIEWER=$2; shift 2;;
   --no-review) NO_REVIEW=1; shift;;
+  --require-workflow) [ -n "${2:-}" ] || { echo "--require-workflow needs a workflow name" >&2; exit 64; }
+    REQUIRE_WORKFLOWS="${REQUIRE_WORKFLOWS:+$REQUIRE_WORKFLOWS,}$2"; shift 2;;
   *) echo "unknown arg $1" >&2; exit 64;;
 esac; done
 
@@ -36,7 +41,7 @@ check_once() {
   local pr checks head runs
   pr=$(gh pr view "$N" --json headRefOid,headRefName,author,mergeable,state,reviews,statusCheckRollup) && [ -n "$pr" ] \
     || { echo "WAITING could not read PR #$N (gh pr view failed or returned nothing)"; return 2; }
-  checks=$(gh pr checks "$N" --json name,bucket 2>/dev/null || echo '[]')
+  checks=$(gh pr checks "$N" --json name,bucket,workflow 2>/dev/null || echo '[]')
   head=$(PR_JSON=$pr python3 -c 'import json, os; print(json.loads(os.environ["PR_JSON"])["headRefOid"])' 2>/dev/null) && [ -n "$head" ] \
     || { echo "WAITING could not read PR #$N (gh pr view returned no head sha)"; return 2; }
   runs=$(gh api "repos/{owner}/{repo}/actions/runs?head_sha=$head&per_page=100" \
@@ -45,7 +50,7 @@ check_once() {
   local lhead lbranch
   lhead=${PR_WATCH_LOCAL_HEAD-$(git rev-parse HEAD 2>/dev/null || true)}
   lbranch=${PR_WATCH_LOCAL_BRANCH-$(git branch --show-current 2>/dev/null || true)}
-  LOCAL_HEAD=$lhead LOCAL_BRANCH=$lbranch PR_JSON=$pr CHECKS_JSON=$checks RUNS_JSON=$runs REVIEWER=$REVIEWER NO_REVIEW=${NO_REVIEW:-${PR_WATCH_NO_REVIEW:-}} python3 - <<'PY'
+  LOCAL_HEAD=$lhead LOCAL_BRANCH=$lbranch PR_JSON=$pr CHECKS_JSON=$checks RUNS_JSON=$runs REVIEWER=$REVIEWER REQUIRE_WORKFLOWS=$REQUIRE_WORKFLOWS NO_REVIEW=${NO_REVIEW:-${PR_WATCH_NO_REVIEW:-}} python3 - <<'PY'
 import json, os, re, sys
 pr = json.loads(os.environ["PR_JSON"]); checks = json.loads(os.environ["CHECKS_JSON"] or "[]")
 head = pr["headRefOid"]; author = (pr.get("author") or {}).get("login", "")
@@ -68,9 +73,10 @@ for r in pr.get("statusCheckRollup") or []:
     unfinished = (r.get("__typename") == "StatusContext" and r.get("state") in ("PENDING", "EXPECTED")) or \
                  (r.get("__typename") != "StatusContext" and r.get("status") != "COMPLETED")
     if unfinished and name not in pending: pending.append(name)
-ADVISORY = {"Performance budget"}
-advisory = [c["name"] for c in checks if c.get("bucket") in ("fail", "cancel") and c["name"] in ADVISORY]
-failing = [c["name"] for c in checks if c.get("bucket") in ("fail", "cancel") and c["name"] not in ADVISORY]
+failing = [c["name"] for c in checks if c.get("bucket") in ("fail", "cancel")]
+required = [w.strip() for w in os.environ.get("REQUIRE_WORKFLOWS", "").split(",") if w.strip()]
+ran = {r.get("workflowName") for r in pr.get("statusCheckRollup") or [] if r.get("conclusion") == "SUCCESS"}
+missing = [w for w in required if w not in ran]
 
 runs_doc = json.loads(os.environ["RUNS_JSON"] or "{}")
 all_runs = runs_doc.get("workflow_runs")
@@ -88,20 +94,23 @@ with_jobs = set()
 for r in pr.get("statusCheckRollup") or []:
     m = re.search(r"/actions/runs/(\d+)(?:/|$)", r.get("detailsUrl") or "")
     if m: with_jobs.add(m.group(1))
-for r in latest.values():
+# Every unfinished run is pending, not only the latest: a no-op run for a label the check does not
+# read completes in seconds and outranks the real run still queued behind it (BabaFlow#5621).
+for r in all_runs:
     name = f"{r.get('name')} (run)"
-    if (r.get("status") or "").lower() != "completed":
-        if name not in pending: pending.append(name)
-    elif str(r.get("id")) not in with_jobs and (r.get("conclusion") or "").lower() not in ("success", "neutral", "skipped"):
-        failing.append(name)
+    if (r.get("status") or "").lower() != "completed" and name not in pending: pending.append(name)
+for r in latest.values():
+    if (r.get("status") or "").lower() == "completed" and str(r.get("id")) not in with_jobs and (r.get("conclusion") or "").lower() not in ("success", "neutral", "skipped"):
+        failing.append(f"{r.get('name')} (run)")
 
 print(f"  checks: {len(checks)} total, {len(pending)} pending, {len(failing)} failing; runs: {len(latest)} latest")
 for n in failing: print(f"    failing: {n}")
-for n in advisory: print(f"    advisory failing (does not block): {n}")
+for n in missing: print(f"    required workflow with no green check on the head: {n}")
 
 def is_reviewer(login):
     l = (login or "").lower()
-    if want: return l == want
+    # GraphQL (`gh pr view`) says `name`, REST says `name[bot]`: either form of --reviewer matches both.
+    if want: return l.removesuffix("[bot]") == want.removesuffix("[bot]")
     return l != author.lower() and (l.endswith("-reviewer") or l.endswith("[bot]"))
 revs = [r for r in pr.get("reviews", []) if is_reviewer((r.get("author") or {}).get("login"))]
 latest = revs[-1] if revs else None
@@ -114,10 +123,14 @@ if latest:
           + (f" critical={counts['critical']} high={counts['high']} medium={counts['medium']} low={counts['low']}" if counts else " (no severity line; read the body)"))
 else:
     on = ""; print("  review: none yet from the reviewer")
+    seen = sorted({((r.get("author") or {}).get("login") or "?") for r in pr.get("reviews", [])})
+    # A --reviewer that matches nobody while others reviewed is a miss to see, not "none yet".
+    if want and seen: print(f"  reviews seen from: {', '.join(seen)} (none matches --reviewer {want})")
 
 if failing: print("NOT-CONVERGED failing checks: " + ", ".join(failing)); sys.exit(1)
 if pr.get("mergeable") == "CONFLICTING": print("NOT-CONVERGED merge conflict with the base: merge origin/main"); sys.exit(1)
 if pending: print("WAITING checks pending: " + ", ".join(pending)); sys.exit(2)
+if missing: print("WAITING required workflow has not run on the head: " + ", ".join(missing)); sys.exit(2)
 # Zero checks right after a push means none has registered yet, not that all passed (#877, 2026-10-27).
 if not checks and not (pr.get("statusCheckRollup") or []): print("WAITING no checks registered on the head yet"); sys.exit(2)
 # gh pr checks returning nothing while the rollup has entries is a lagging read, never a pass.

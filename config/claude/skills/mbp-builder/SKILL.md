@@ -48,7 +48,7 @@ since reports are typed into its tab.
    scripts/launch.sh --repo jeffheartmp/hive-paid-traffic --slug ai-1725-ability-gate \
      --branch mc-console-r1b-14-ability-gate --brief /path/brief.md --orchestrator discus-1f
    ```
-   - Optional: `--model claude-opus-5-5`, `--report-term <Orca handle>` (defaults to `$ORCA_TERMINAL_HANDLE`),
+   - Optional: `--model claude-opus-5-5` (default `claude-sonnet-5-5`, effort medium), `--report-term <Orca handle>` (defaults to `$ORCA_TERMINAL_HANDLE`),
      `--report-host <the MBP's ssh alias for this Mac>` (defaults from `hostname`: Mini-2024 → `mini-2024`,
      ws-Mac-mini → `mini`; `MBP_REPORT_HOST` overrides). Launch refuses before creating anything unless the MBP
      can ssh to that host and find `tell-mini` there,
@@ -56,7 +56,13 @@ since reports are typed into its tab.
      `orchestrator/fixes/_rules.md` when it exists), `--min-free 20`, `--no-venv`.
    - What it does:
      - installs `~/builders/bin/{mbb,claude-builder.sh}` on the MBP;
-     - refuses below 20% free memory (`memory_pressure -Q`);
+     - runs `scripts/health.sh` and refuses when any limit is hit: free memory under 20% (`--min-free`), swap
+       over 4096 MB, 5-minute load over 2 per core, 10 or more `🔨` builder workspaces, or 36 or more `claude`
+       processes. A number it cannot read is a refusal. `MBP_MAX_BUILDERS`, `MBP_MAX_CLAUDE`,
+       `MBP_MAX_SWAP_MB` and `MBP_MAX_LOAD_PER_CORE` override the limits. It exists because the MBP kernel-panicked
+       on 2026-11-27 (watchdogd starved at 100% of the compressor's segment limit, 38 swapfiles, ~29 Claude
+       sessions on 36 GB), and the old free-memory-only gate had let it fill up. When it refuses, run the sweep or
+       launch on the Mini;
      - starts the `builders` herdr server if it isn't running;
      - clones or fetches the repo, adds the worktree, and builds `.venv` with uv;
      - copies the brief, `_rules.md` and a generated `kickoff.md` to `~/builders/briefs/<slug>/`;
@@ -70,7 +76,16 @@ since reports are typed into its tab.
    - `scripts/peek.sh <slug> [lines]` reads the pane;
    - `scripts/ls.sh` lists every `b-*` agent with its status;
    - `herdr --remote mbp --session builders` attaches live.
-5. **Rotate it at 60% context. No exceptions.** `scripts/ctx.sh [slug...]` reads each builder's transcript on the
+5. **Rotation is automatic at 400k tokens (Jeff, 2026-11-28).** The `com.mbpbuilder.rotate` LaunchAgent on the MBP
+   runs `mbb rotate-due` every 5 min. Over 400k (`MBB_ROTATE_AT`) it sends the handoff ask below by itself, then
+   `/clear`, rename and reseed once the builder is idle on `CHECKPOINTED` with a fresh handoff over 400 bytes. The
+   reseeded builder tells you through tell-mini. Every action is a line in `~/builders/rotate.log` on the MBP:
+   act on `STUCK` (asked 45 min ago, not finishable) and `FAILED` (rename failed, or the transcript didn't change).
+   Why: on 2026-11-27 MBP builders averaged 350-460k tokens per turn, peaking at 705k, and nobody ran the manual
+   steps. `launch.sh` installs the helper (`install_remote` pushes mbb and ctx.sh); load the agent once with
+   `ssh mbp '~/builders/bin/mbb install-rotator'`. Tests: `scripts/rotate.test.sh` (8 cases).
+   The manual procedure below still applies to anything the rotator reports STUCK or FAILED.
+   **Rotate by hand at 60% context.** `scripts/ctx.sh [slug...]` reads each builder's transcript on the
    MBP and prints `<slug> <pct> <tokens> <window>`. Run it before you send any builder new work and whenever you
    `peek.sh`. Its percent matches Claude Code's own meter. On 2026-11-11 `b-1235-support-inbox` hit 97% and
    `b-1234-ops-foundation` was past 100% of the meter, both still being handed work. At 60%:
@@ -91,6 +106,22 @@ since reports are typed into its tab.
    `origin/<branch>`, or when the branch has no MERGED PR (checked with gh on the Mini). Otherwise it sends `/exit`,
    closes the workspace, and removes the worktree and the local branch. The ledger is kept as
    `~/builders/ledger/<slug>.closed-*.env`. `--force` skips the checks, and it is a person's call.
+7. **Sweep after a reboot, and whenever `health.sh` refuses.** `scripts/sweep.sh` (dry run) lists what should not
+   be running; `scripts/sweep.sh --apply` closes only the two provably safe classes, and only when the agent is not
+   working:
+   - `DUP`: a `🔨` workspace for a slug whose open ledger names another workspace. herdr resumes every old pane
+     after a reboot, so a relaunched builder ends up with a second Claude in the same worktree (9 of them on
+     2026-11-27). Closes the workspace only.
+   - `MERGED`: the current branch has a merged PR and no open one (every PR on the head counts, not the first
+     listed), HEAD is on a remote branch, and the only uncommitted files are the handoff hook's cache. Closes
+     through `close.sh --force`. A builder reused for more work often opens its next PR from a new worktree no
+     ledger owns, so `mbb ledgers` also lists the unledgered `~/builders/wt/*` worktrees that the builder's own
+     transcripts name. Any of them with an open PR makes the line `WORKING` (2026-11-28: 2253-invite-install, own
+     PR merged, still driving open PRs from `wt/2300-referrer-remount` and `wt/2316-blocked-store`). An unreadable
+     transcript, PR state or branch makes it `MERGED?`. Neither is ever SAFE.
+   Everything else is printed for a person (`ORPHAN`, `NOPANE`, `MERGED?`, `WORKING`): cleanup stays scan, then
+   options, then Jeff's pick. The Janitor runs the sweep in its rounds and after any MBP reboot, and tells the
+   orchestrator named on each line it closed. Tests: `bash scripts/gates.test.sh` (no MBP needed).
 
 ## The reporting channel
 

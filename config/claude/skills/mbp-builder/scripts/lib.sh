@@ -46,6 +46,8 @@ install_remote() {
   local t="tmp.$(hostname -s).$$"
   push "$SKILL_DIR/scripts/remote/mbb" "builders/bin/mbb.$t"
   push "$SKILL_DIR/scripts/remote/claude-builder.sh" "builders/bin/claude-builder.sh.$t"
+  # mbb rotate-due measures context with the orchestrator skill's ctx.sh (--path mode is self-contained).
+  push "$HOME/.claude/skills/cmux-orchestrator/scripts/ctx.sh" "builders/bin/ctx.sh.$t"
   with_timeout 20 ssh -o ConnectTimeout=10 -o BatchMode=yes "$MBP_HOST" \
-    "cd \"\$HOME/builders/bin\" && chmod 755 mbb.$t claude-builder.sh.$t && mv -f mbb.$t mbb && mv -f claude-builder.sh.$t claude-builder.sh"
+    "cd \"\$HOME/builders/bin\" && chmod 755 mbb.$t claude-builder.sh.$t ctx.sh.$t && mv -f mbb.$t mbb && mv -f claude-builder.sh.$t claude-builder.sh && mv -f ctx.sh.$t ctx.sh"
 }

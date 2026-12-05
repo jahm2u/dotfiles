@@ -78,15 +78,23 @@ Metro with `--clear`. Never symlink an app's `node_modules` by hand to save an i
    the error states too** (Jeff, 2026-10-17): a failed request and its retry, invalid
    input, a server refusal (e.g. e-mail in use), offline, whichever the flow has.
    **Show the whole viewport the whole time** (Jeff, 2026-10-18): no crops or cuts to one
-   panel. To show a detail, zoom in smoothly from the full view, hold, and zoom back out to
-   the full view, never a hard cut to a zoomed crop. **Context first, then focus** (Jeff,
+   panel. To show a detail, zoom in smoothly from the full view, never a hard cut to a zoomed
+   crop. **Zoom in and stay zoomed** (Jeff, 2026-11-27: "it should zoom in and stay zoomed
+   in, you know? only zoom out if it is going to show a different part of the page, I am
+   getting sick watching these demo videos"): back-to-back focus steps on the same part of
+   the page pan from box to box without leaving the zoom; the camera returns to the full
+   view only before a different part of the page, before a step with no focus, at the end
+   of each `--video` clip, and at the end. **Context first, then focus** (Jeff,
    2026-10-25: "pan and zoom to highlight things changing ... too focused and jumpy today with
    no real context"): the first step is the full page, labelled with what it is and what comes,
    held 2.5 s or more; each change the PR makes then gets a focus step, its rectangle read from
    the element's `getBoundingClientRect()` (`0:12 -> Painel de sugestões @ 820,140,560,380`, or
    JSON `"focus": [x,y,w,h]`, raw-recording pixels). `compose_desktop_video.py` eases in over
-   0.8 s, holds, eases out over the step's last 0.8 s, pads the box to at least 40% of the frame,
-   keeps those spans through the still-cut, and adds 2.5 s of full view if step 1 is a focus.
+   0.8 s, holds, eases to the next box over 0.8 s when it is the same part of the page (the
+   padded boxes share 25% of the smaller one, or one box around both is at most 75% of the
+   frame wide: `SAME_AREA_SHARE`, `SAME_AREA_MAX_W`), otherwise eases out over the step's last
+   0.8 s. A step shorter than 0.8 s inside a zoomed run keeps the camera still. It pads each box to at least 40% of the frame, keeps those spans through the
+   still-cut, and adds 2.5 s of full view if step 1 is a focus.
    About 2-3 s a step; labels say what happens and why it matters, not the click.
 4. `screencast_stop`. Keep it under ~90 s and 50 MB (re-encode with ffmpeg if not).
    Check the raw shape: `ffprobe -show_entries stream=width,height,sample_aspect_ratio`
@@ -135,8 +143,29 @@ Metro with `--clear`. Never symlink an app's `node_modules` by hand to save an i
    the phone or the desktop card and tiles them (4 phone or 2 desktop frames to an image): a 40 s video is ~8.5k tokens, not the
    ~66k of `fps=1`. The **`frame-reviewer`** agent (`claude-haiku-5-5`, `agents/frame-reviewer.md`)
    reads the sheets against the steps file and its checklist; fix, re-record, repeat until it
-   says `clean`. Only then report `video:`. Never open the sheets in the builder's own context,
+   says `clean`. Never open the sheets in the builder's own context,
    and never hand-roll `codex exec` for this (2026-10-18: update menu + 401, the tab hangs).
+4c. **Design lift before Jeff** (Jeff, 2026-11-05: "build a ui ux expert to visually review these
+   videos or screens and provide visual lifts before bringing to me"). After `frame-reviewer`
+   says `clean`, give the same sheets, steps file, goal and repo root to the **`ux-lift`** agent
+   (`agents/ux-lift.md`, Opus). It reviews against Duda's design system and house rules and
+   returns numbered lifts tagged `must` / `should` / `nice` / `needs-jeff`. Apply every `must`
+   and `should` that stays inside existing tokens and the PR's scope, then re-record and run
+   both reviewers again, for **2 lift rounds at most**. Report `video:` with the final verdict and
+   a one-line list of the lifts applied, declined (with the reason) and `needs-jeff`. Colour and
+   new-copy lifts are never applied silently: they go to Jeff as questions.
+   - **Save every round's full report** as `<review dir>/ux-lift-r<N>.md`, beside the sheets, and
+     put the paths in the `video:` report. A one-line summary in a log can't be audited
+     (2026-11-06: three declined lifts could not be re-judged because only summaries survived).
+   - **How a lift may be declined** (Jeff, 2026-11-06: "the spec may have been wrong, jeff may have
+     been wrong... we should think about the declined things better"):
+     - *Bad on its merits.* You may decline it, with the design reason written down.
+     - *Contradicts the spec, a house rule or a past decision* (`overrides:`). Never decline it
+       yourself. Relay it to the orchestrator as a question, with the lift's case and your
+       recommendation. "The spec says" is not a reason.
+     - *Pre-existing or outside this PR's scope.* Don't apply it here. List it under
+       `follow-ups:` in the `video:` report. The orchestrator files every follow-up as an issue,
+       or adds it to an existing one, before merge. Nothing out of scope is dropped.
 5. Commit the final to a `pr-media/<slug>` branch (never the PR branch), link it in the PR
    body, and report the local path.
 6. **Clean up what you started**, every time, including when the run fails (2026-10-21:
@@ -147,7 +176,7 @@ Metro with `--clear`. Never symlink an app's `node_modules` by hand to save an i
    $SIM boot ["iPhone 17"]       # remembers what was running, boots, waits; prints the UDID
    $SIM record ~/Movies/<slug>-review/raw.mp4   # ... drive the app ...
    $SIM stop                     # mp4 written whole
-   $SIM end                      # shuts down only what this session booted, quits the app if it wasn't open
+   $SIM end                      # shuts down AND erases only what this session booted, quits the app if it wasn't open
    $SIM run -- bash apps/duda-mobile/scripts/run-maestro.sh flow.yaml   # a repo's own runner, always cleaned up
    ```
    Repo runners (AjudaDuda's `run-maestro.sh`, `run-vrt.sh`) boot a Simulator and never shut it
@@ -159,6 +188,18 @@ Metro with `--clear`. Never symlink an app's `node_modules` by hand to save an i
    once the reviewer has said `clean`. Keep only the final, the steps file and the shrunk raw.
 
 ## 2. Send (orchestrator)
+
+**Before sending, check the builder's `video:` report includes a `ux-lift` verdict.** If it
+doesn't, run `ux-lift` yourself on the sheets (orchestrator side, a subagent, not your own
+context). Send the lifts back to the builder, and don't send Jeff the video until the
+`must`/`should` lifts are applied or declined with a reason. Put any `needs-jeff` lift in the
+caption as a question.
+
+**Audit the declines yourself before sending.** Open the saved `ux-lift-r<N>.md` files and check
+each declined lift against its reason:
+- A decline that rests on the spec or a past decision is yours to rule on. Overrule it when the
+  lift is better, or send it to Jeff.
+- Every `follow-ups:` item gets an issue (or a line on an existing one) before the PR merges.
 
 Caption, at most 4 short lines, in the language Jeff wrote in:
 what changed, the 2-3 things to look at, and how to answer.
@@ -187,6 +228,13 @@ prefixes it (v2 of O6b went out as `[revisão] [revisão]`). Then:
 - **No reply after the wait:** hold the merge if the change is user-facing in
   production; otherwise merge to staging only and ask again with the next video.
   Never promote a UX change to production on silence.
+
+**Delete the review folder when the loop closes.** Once Jeff has approved and the PR is merged
+(or the change is dropped), `rm -rf ~/Movies/<slug>-review/`. The final is already on the
+`pr-media/<slug>` branch and in the Telegram chat, so nothing is lost. On 2026-11-12, 15 days of
+review folders held 28 GB (`duda-review` alone 19 GB) and the disk sat at 91%. A builder that
+gets collected hands this to the orchestrator: the orchestrator deletes it at merge time, in
+the same step as the trash collector.
 
 Jeff's replies also reach the org seat (it reads the same DMs). If the seat answers
 him too, that is fine; your relay to the builder is what makes the change.

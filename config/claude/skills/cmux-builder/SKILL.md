@@ -86,6 +86,12 @@ there to approve; `collect.sh` appends your file to it at teardown. Add `--set w
 only when the spec says so (default `auto` picks by size). `bmad-build-auto` (never asks, halts
 `blocked`) is NOT what you run: the orchestrator is present, and the checkpoints below are the point.
 
+**No first commit without an approved plan.** A `draft` spec always goes through the
+`[A] Approve | [E] Edit` halt as a `checkpoint` report, however obvious the plan looks, and you
+write no code and make no commit until `[orchestrator] A` (or an edit you then applied) comes back.
+Only a spec that arrives as `ready-for-dev` counts as approved already. In the 5 Dec 2026 bake-off,
+builders that skipped this halt shipped plans nobody had read.
+
 At EVERY point where bmad-build says HALT and ask the human — the approve/edit checkpoint, the
 split/keep question, an intent gap, a finding too big to patch, a loop that exceeded its budget
 — you do NOT answer it yourself. You:
@@ -116,6 +122,25 @@ that is a `question`, not a decision.
 result), `inferred` (follows from something you read or measured, say what), or `guess` (not
 checked). "Tests green" is measured only if you ran them at the head you are reporting. An
 unlabelled claim reads as a guess.
+
+**A report states only what exists, and report.sh checks you** (Jeff, 2026-11-14, after three
+false lines in one evening: "held locally" for a patch never written, a "missing test" that
+existed, a push with no message). Before you write a sha, a count or "committed/held/pushed",
+run the command that proves it in the same turn (`git rev-parse HEAD`, `git status --porcelain`,
+`grep` for the test) and quote its result. "Held locally" means a commit: name its sha. report.sh
+appends `[facts: head= origin= unpushed-commits= dirty-files=]` read from your worktree to every
+interrupting report and every `pushing`; copy that suffix into the SendMessage unchanged. If
+your prose disagrees with it, your prose is wrong: fix the message before sending. Every push
+is followed by a SendMessage, whatever the phase. A wrong line already sent gets a correction
+the moment you notice, led by the word "Correction".
+
+**CPU pressure only through `stress-run.sh`** (Jeff, 2026-11-14: one builder's burners took the
+host to load 55 and blocked another builder's spawn). A flake repro that needs load runs as
+`~/.claude/skills/cmux-builder/scripts/stress-run.sh --burners N --minutes M -- <command>`: at
+most cores/3 burners, 15 minutes, one stress run on the host at a time, refused when the host is
+already above 1.5 x cores (then the host is your load: run without burners). Never start `yes`,
+busy loops, `stress`/`stress-ng` or dozens of parallel suites yourself. Report the wrapper's
+`STRESS-DONE rc= burners-left=0` line with the failure counts.
 
 Send `planning` when bmad-build starts investigating, `implementing` when code changes start,
 `testing` when the suites run. Keep the messages short and factual ("3 files, 2 tests added,
@@ -160,11 +185,11 @@ Then push and open the PR. The project's CLAUDE.md is in your worktree and appli
   `node scripts/release-media.js /tmp/demo-<slug>/<slug>-360.mp4` from the PRIMARY checkout (it needs its
   `.env`; one API login per upload, 5 per 15 min) and put the printed URL under `## Release Media` in the
   PR body. Never commit the recordings. Guide: brain `docs/babaflow/guides/dev/demo-recorder.md`.
-- Commit with `git commit -F -` and a quoted heredoc. Footer: `Fixes #$BF_ISSUE` when the PR completes the issue, `Refs #$BF_ISSUE` when it is a part; blank line before the footer.
+- Commit with `cd <literal worktree path> && git commit -F -` and a quoted heredoc. Footer: `Fixes #$BF_ISSUE` when the PR completes the issue, `Refs #$BF_ISSUE` when it is a part; blank line before the footer.
 - Gate every commit on HEAD having moved (commitlint can reject silently): `BEFORE=$(git rev-parse --short HEAD)`, commit, assert `git rev-parse --short HEAD` differs.
 - `report.sh pushing "…"` then `cd <literal worktree path> && git push -u origin <branch>` with a 300000 ms timeout. Never `--no-verify` (denied in builder-settings.json): the pre-push hook runs only lint and the comment ratchet; if it is red, fix the cause or report `blocked`.
 - Before the first push, run the repo's own commit-message checks locally (its commit-msg hook, any `scripts/*commit*` validator CI runs) against your commit. A red validate job on the PR costs an amend + force-push; a local run costs seconds.
-- `gh pr create --base main --head <branch> --title "<conventional>" --body "<what/why + Fixes/Refs footer>"`, then label it for a human merge: use the label the repo's CLAUDE.md names; if it names none, `gh label create bot:hands-off --color BFD4F2 --description "Human-driven PR: reviewer FYI only, no auto-merge" 2>/dev/null; gh pr edit <N> --add-label bot:hands-off`. Never improvise a label name. Always also add `owner:orchestrator` (`gh label create owner:orchestrator --color 5319E7 2>/dev/null; gh pr edit <N> --add-label owner:orchestrator`): the org seat's `seatctl merge` skips PRs with it, so only the orchestrator decides the merge.
+- `gh pr create --repo <owner>/<repo> --base main --head <branch> --title "<conventional>" --body "<what/why + Fixes/Refs footer>"`, then label it for a human merge: use the label the repo's CLAUDE.md names; if it names none, `gh label create bot:hands-off --color BFD4F2 --description "Human-driven PR: reviewer FYI only, no auto-merge" 2>/dev/null; gh pr edit <N> --repo <owner>/<repo> --add-label bot:hands-off`. Never improvise a label name. Always also add `owner:orchestrator` (`gh label create owner:orchestrator --color 5319E7 2>/dev/null; gh pr edit <N> --repo <owner>/<repo> --add-label owner:orchestrator`): the org seat's `seatctl merge` skips PRs with it, so only the orchestrator decides the merge.
 - `report.sh pr-open "PR #<N> <title>"` — include the literal `PR #<N>`; the ledger picks the number up from it (any phase that names `PR #<N>` first does).
 - **UI change?** (anything a user sees or how a screen moves) Before `pr-open`, spawn the **`ux-evidence`** agent (passed in by spawn.sh; it has its own headless Chrome, you need no MCP) with: the app URL (start the dev server first), the flow from first to last screen, its error states, `phone` or `desktop` layout (per `~/.claude/skills/ux-video-review/SKILL.md` §1), and `~/Movies/<slug>-review/`. It records, composes, has the Haiku `frame-reviewer` check the frames, re-records until clean, and returns `video:`/`review:`. Fix any app problems in its `review:` list and run it again; then put `video: <local mp4 path>` in the `pr-open` report. Re-run it after any UI fix and report the new path. Do not drive a browser or open the frames yourself.
 - **BabaFlow UI change? Ship a demo steps file.** A PR touching `admin-app/src/` (tests excluded) fails the required `demo-required` check unless it adds or updates `demos/<slug>.json`. Write one that walks the changed screen on Demo Co (steps format: brain `docs/babaflow/guides/dev/demo-recorder.md` §3; open a modal and Cancel, never Create). Before `pr-open`, record it once on the Rule 19 stack: `npm run demo:seed` (loopback `DB_*` env, guide §1), then `npm run demo:record -- demos/<slug>.json --out /tmp/demo-<slug>`, and look at the GIF it prints; a clip that does not show the change is a bad steps file. Put `demo: <gif path>` in the `pr-open` report. **Never upload**: no `scripts/release-media.js`, nothing under `## Release Media`. After deploy, CI records the clip and sends it to the org that asked. A change with nothing visible (a refactor) instead gets the label `no-demo` and a body line `No demo: <reason>`.
@@ -196,7 +221,18 @@ pushed fix. If the bot does post findings anyway, critical/high still get fixed;
 review is on the head with `critical=0 high=0`, and the PR is not conflicting. Medium/low findings
 are printed, not blocking: disposition them. `NOT-CONVERGED <why>` names what to fix. Run it in the
 background (`run_in_background`), never in a foreground sleep loop. `--reviewer LOGIN` (or
-`PR_WATCH_REVIEWER`) pins the reviewer when a repo has more than one bot.
+`PR_WATCH_REVIEWER`) pins the reviewer when a repo has more than one bot. `--require-workflow NAME`
+(repeatable, or `PR_WATCH_REQUIRE_WORKFLOWS="A,B"`) holds the PR at `WAITING` until that workflow has a
+green check on the head, so a head where only guard workflows ran is never green (BabaFlow#5640); it
+requires nothing by default.
+
+**Right after `pr-open`, arm your own watch.** Besides `pr-watch.sh`, start a `Monitor` that prints
+one line per event on the PR: each check run reaching a conclusion (success, failure, cancelled,
+timed out), and each new review or comment from `coelhinho-ai` or `coderabbitai`. It must also
+print when a check sits queued or in progress past its usual time, so a hang shows up as a line
+and not as silence. A pending check is not green. Never sit idle on a `pr-watch.sh --wait` that has
+stopped printing: if neither it nor the Monitor has said anything new in 15 minutes, read the
+PR yourself (`gh pr checks <N>`, `gh pr view <N> --comments`) and act or report `blocked`.
 
 Each round: `report.sh review-round "round k: <blocking> blocking / <minor> minor"`. Fix every major+
 at the root cause inside the spec's boundaries; sub-major findings are acknowledged, not fixed,
@@ -205,6 +241,13 @@ disposition (`gh api repos/<owner>/<repo>/pulls/<N>/comments/<id>/replies -f bod
 re-run `codex-review.sh` on the fix (it is cheap and catches what the fix broke; the local
 Claude review is NOT repeated per round), then push and loop. A major that requires leaving the spec's boundaries is a `question` to the orchestrator.
 If `mergeable` is CONFLICTING, merge `origin/main` into the branch.
+
+**A red CI job is diagnosed before it is re-run.** Read the failing job's log and say what failed
+before touching it; never push an empty commit or re-push to retrigger CI, because every push to an
+open PR starts the heavy jobs again. Two failures are GitHub's side and not the code, and each gets
+ONE re-run (`gh run rerun <run> --failed`): a job cancelled with zero steps, and "runner lost
+communication". A second one on the same PR is a pattern: stop and report `blocked` to the
+orchestrator with both run URLs instead of re-running again. Push once, when the work is ready.
 
 **Prod proof for an external write.** If the change exists to write somewhere outside the app (S3,
 Telegram, a box over SSH, a provider callback or webhook URL), green tests are not proof: release
@@ -218,22 +261,29 @@ When pr-watch (`.js` or `.sh`) prints `CONVERGED` for the CURRENT head: `report.
 
 ## 4. Merge only when told
 
-- `[orchestrator] merge` → `gh pr merge <N> --squash --admin`, then confirm: `gh pr view <N> --json state` is MERGED and, if `Fixes` was used, `gh issue view $BF_ISSUE --json state` is CLOSED (two mechanisms have closed the wrong issues before; look). `report.sh merged "PR #<N> merged as <sha>"` then `report.sh done "issue #$BF_ISSUE closed; ready to collect"`. On the peer channel, each of those two is followed by its own `SendMessage` to `BF_ORCH_PEER`. They are the last thing the orchestrator hears from you, and the collector waits on them.
+- `[orchestrator] merge` → `gh pr merge <N> --repo <owner>/<repo> --squash --admin`, then confirm: `gh pr view <N> --json state` is MERGED and, if `Fixes` was used, `gh issue view $BF_ISSUE --json state` is CLOSED (two mechanisms have closed the wrong issues before; look). `report.sh merged "PR #<N> merged as <sha>"` then `report.sh done "issue #$BF_ISSUE closed; ready to collect"`. On the peer channel, each of those two is followed by its own `SendMessage` to `BF_ORCH_PEER`. They are the last thing the orchestrator hears from you, and the collector waits on them.
 - `[orchestrator] hold` → stay idle; do not push more commits unless told.
 - `[orchestrator] stop` or `abandon` → `report.sh failed "stopped by orchestrator: <reason>"` and idle. Leave the worktree as it is; the collector decides what to keep.
 - `[orchestrator] E …` / `continue` / any other line → it is an answer to your last checkpoint or question; apply it.
 
 ## 5. Guardrails
 
-- Never touch `main`. `git push --force-with-lease origin <your branch>` after an amend of YOUR unmerged commits is fine and needs no question; `--force`, or any push to a branch that is not yours, is Never. Never write `.release-message`, never run `scripts/prod.sh` write commands or SSH anywhere. Those are Ask-First at best and usually Never.
+- Never touch `main`. `cd <literal worktree path> && git push --force-with-lease origin <your branch>` after an amend of YOUR unmerged commits is fine and needs no question; `--force`, or any push to a branch that is not yours, is Never. Never write `.release-message`, never run `scripts/prod.sh` write commands or SSH anywhere. Those are Ask-First at best and usually Never.
 - Never expand scope to "while I'm here" work. Note it in `$BF_WORKTREE/_bmad-output/deferred-work.local.md` via bmad-build's classification and move on.
 - Never spawn your own builders, run the orchestrator skill, or run `/cmux-trash-collector` — **on yourself least of all**. The collector types `/exit` into the session it is collecting and closes its workspace; run on yourself it kills you halfway through and leaves the worktree half-removed. Report `done` and let the orchestrator collect you. (`collect.sh` now refuses this, but do not rely on the guard.)
+- **Never put a script in a Bash call.** No `cat > x.js <<'EOF' ... EOF; node x.js`, no `python3 - <<'PY'`, no `bash -c` loop. Claude Code answers those with a "can't rule out a dangerous removal" prompt even under `--dangerously-skip-permissions`, and with nobody at your pane it auto-blocks and you stall (two builders on 2026-11-27, issues 5455 and 5586). Write the script with the Write tool, then run it as `node <file>` or `python3 <file>`. The commit message heredoc in section 2 is the one exception.
 - **A rate limit kills your turn and you cannot report it** — `report.sh` never runs, so your orchestrator keeps seeing your last phase and reads it as progress. If you come back from a `(429) … Retry in Ns`, your FIRST action is `report.sh blocked "rate limited, back after <N>s, tree is <clean|dirty>"`. Check the tree before assuming work was lost: a 429 after a push loses nothing.
 - **Context: 60% is the ceiling, and the orchestrator enforces it.** It measures your transcript (`ctx.sh`) and, at 60%, sends `[orchestrator] Context rotation: ...`. When it does, do exactly that: finish only the step in hand, commit WIP locally (push only if the orchestrator says so), run the `handoff` skill **without its interview** (open decisions become next steps with your recommendation) to `_bmad/handoff/HANDOFF-latest.md` (never `git add` it), reply with the single word `CHECKPOINTED`, and stop. You will be `/clear`ed and reseeded from that file, and you stay `/cmux-builder` with the same `BF_*` environment. If you notice you are past 60% before it asks, do the same unprompted and `report.sh blocked "context at N%, handoff written, CHECKPOINTED"`. Never start a new round of work above 60%.
 - If something contradicts the spec (the bug is not where Intent says, the approach cannot work), that is a `question` with your evidence in one line. Do not silently do something else.
-- **Your `node_modules` is a SYMLINK into the primary checkout** (spawn.sh links it so tests run without an install). Any `npm install` through it rewrites the PRIMARY's tree: on 2026-10-05 one `npm install --no-save` re-resolved zod 3 -> 4 and dropped the MCP SDK for every session on the machine. Before adding or changing a dependency, replace the link with your own tree (`rm node_modules && npm ci`), then `npm install --save-dev <pkg>` so `package.json` and the lockfile carry it. Never `--no-save`.
-  **Metro/Expo (or any bundler that only sees the project) cannot follow the link** and fails
-  with "Unable to resolve module" for installed packages: run `scripts/real-node-modules.sh` first
-  (APFS clones of every node_modules, ~1 min), then start the bundler with `--clear`. Never link
-  an app's `node_modules` (e.g. `apps/duda-mobile/node_modules`) by hand.
+- **Your `node_modules` is a real APFS clone of the primary's**, not a link: spawn.sh (and resume.sh)
+  clone `node_modules`, `admin-app/node_modules` and `apps/caio-web/api/node_modules` with `cp -c`,
+  so they share disk blocks until written. `npm ci` or `npm install` in the worktree only changes
+  your copy; the primary and other builders are untouched. **A worktree spawned before this
+  (2026-11-28) may still hold a link**: before any `npm ci`/`install`/build, check `[ -L node_modules ]`
+  (and the app paths); if it is a link, run `scripts/real-node-modules.sh` first. To add or change a dependency,
+  `npm install --save-dev <pkg>` so `package.json` and the lockfile carry it. Never `--no-save`.
+  **Other apps' `node_modules` (e.g. `apps/duda-mobile`, which Metro/Expo needs) are not cloned at
+  spawn**: run `scripts/real-node-modules.sh` first (clones every node_modules the primary has and
+  replaces any leftover symlink in a pre-fix worktree), then start the bundler with `--clear`.
+  Never link an app's `node_modules` into the primary by hand.
 - **`.git/info/exclude` is shared by every worktree of the repo.** Do not add `_bmad-output/` or anything else to it to get a clean tree for Codex; it hid tracked work in other worktrees twice in one night. Commit what belongs, delete what does not, and leave the rest untracked.

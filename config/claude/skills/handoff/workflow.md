@@ -14,7 +14,7 @@ first. A curated handoff preserves far more, because you choose what survives.
 
 ## When to run
 
-- The statusline or a Stop-hook reminder shows context ≳ 70%.
+- The statusline or a Stop-hook reminder shows context at 400k tokens or more.
 - You are about to hit a natural task boundary and want a clean slate.
 - The user explicitly asks for a handoff / checkpoint / smart compact.
 

@@ -7,7 +7,7 @@ single-goal change to a fresh Claude in its own git worktree and cmux workspace,
 control over cmux:
 
 - `/cmux-orchestrator` -- write a bmad-build plan (Intent + Boundaries only, from `plan-template.md`), `scripts/spawn.sh`
-  it (`--model 'opus[1m]'`, Opus 5 with the 1M window; `--dangerously-skip-permissions` by default (Jeff 2026-10-25: "all builders should be launched with the yolo dangerous permissions thing"; `--mode auto` opts back); branch off `origin/main`, worktree at
+  it (`--model 'sonnet[1m]' --effort medium` by default since 4 Dec 2026; `--model 'opus[1m]'` only for a bug whose ticket proposes its own fix or names paths in money, permission or concurrency code, with the spec line "Treat the ticket's fix as a proposal. Find every path that does this before you plan."; `--dangerously-skip-permissions` by default (Jeff 2026-10-25: "all builders should be launched with the yolo dangerous permissions thing"; `--mode auto` opts back); branch off `origin/main`, worktree at
   `.claude/worktrees/wt-<slug>`), then supervise: builder messages arrive in YOUR prompt as
   `[builder <slug>] <phase>: ...`; answer with `scripts/tell.sh <slug> "..."`, look with
   `scripts/peek.sh`, list with `scripts/ls.sh`. You decide when it merges.
@@ -39,6 +39,15 @@ backend per builder (absent = cmux), so cmux builders and herdr builders coexist
 become `🔨 <slug>` Orca terminal tabs in the orchestrator's Orca worktree (`BF_MUX=orca`); phases
 show in the tab title. lib.sh's `bf_orca` calls the app's bundled CLI directly: `/usr/local/bin/orca` only works when it is a symlink into the app (it is on mini-mp), not a copy.
 
+# Stalled sessions and route changes (`/session-doctor`)
+
+When sessions stall (429s, a gateway seat out of quota or credits), after `cg on`/`cg off`, or
+when tabs pile up, run `/session-doctor`. `scan.py` is read-only and lists every Orca session
+with its route, last-turn error, context and role, plus dead tabs, old-route daemons and
+leftover ledgers. `restart.sh` resumes one session in a new tab with the same conversation,
+model and flags, re-points builder ledgers, and nudges it to continue. Restart orchestrators
+before their builders. A process keeps the route it started with until it is restarted.
+
 # Gemini API key (machine-wide)
 
 A Google Gemini API key lives at `~/.config/gemini/api_key` (mode 600; also honoured as
@@ -61,6 +70,36 @@ us-east-2); if the file is missing, re-pull it from there without echoing it. To
 summarize a video (YouTube URL or local file) use the `gemini-video` skill
 (`~/.claude/skills/gemini-video/scripts/gemini.py`); it is a good fit for a subagent when the
 notes are long. Keep outputs outside project repos unless asked.
+
+# Cloudflare API (machine-wide)
+
+Jeff's Cloudflare account ("Jeff@thesearchpro.com's Account", id `1a075ec3c5d2074572c9799fbb26d05c`) holds
+ajudaduda.com, ilovejeff.co, babaflow.ai, coderady.com, hamercraft.com and other zones. API tokens
+live in OpenBao, never in a file in a repo. Use them through the homelab vault helper, **use, never
+look**: the value goes into the command's environment, never into a terminal or the chat.
+
+```bash
+H=/Users/v/repos/02_personal/homelab/hosts/ct236-openbao/hl-secret
+$H fields homelab/cloudflare/ajudaduda-zone          # token, token_id, zone_id, account_id
+$H run homelab/cloudflare/ajudaduda-zone -- bash -c 'curl -s -H "Authorization: Bearer $TOKEN" \
+  "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/managed_headers"'
+```
+
+| Vault path | Scope (made 2026-11-21) |
+|---|---|
+| `homelab/cloudflare/ajudaduda-zone` | zone **ajudaduda.com** only: Dynamic URL Redirects **write**, Managed headers read, Transform Rules read, Zone read; plus account-wide **Access: Apps and Policies write**. No DNS, no tunnel, no Workers |
+| (on CT 205) `/root/.cloudflared/api-token` | `duda-tunnel`'s ingress only; it cannot see zones. See `homelab/network/tunnels.md` |
+
+**When a task needs more than these:** don't widen the existing token. Make a new, narrow one. If
+the chrome-devtools MCP is connected, open `https://dash.cloudflare.com/profile/api-tokens` in
+Jeff's Chrome and let him log in (2FA); never type his password. From the logged-in page,
+`evaluate_script` can call the dashboard's own API. List permission groups with
+`GET /api/v4/user/tokens/permission_groups`, then create the token with `POST /api/v4/user/tokens`.
+Have the page write the new value to the clipboard (`navigator.clipboard.writeText`) and return
+only the token id, the length and a sha256 prefix. Then run
+`pbpaste | $H set homelab/cloudflare/<name> token` and `printf '' | pbcopy`, and verify with
+`/client/v4/user/tokens/verify` through `$H run`. Record the new path in this table and in
+`homelab/ops/secrets-inventory.md`.
 
 # OpenAI API key (machine-wide)
 

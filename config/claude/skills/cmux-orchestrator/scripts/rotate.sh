@@ -2,6 +2,10 @@
 # rotate.sh <slug> ask      ask the builder for a handoff (no interview), then it replies CHECKPOINTED
 # rotate.sh <slug> finish   verify the handoff, /clear the builder in place, reseed it from the handoff
 # rotate.sh <slug> status   context %, handoff age, whether it has answered
+# rotate.sh <slug> auto     one step of an unattended rotation, for watchdog.sh: below
+#                           BF_CTX_ROTATE_TOKENS (400k) it does nothing; over it, `ask`; once
+#                           the builder has answered, `finish`. Prints one line only when
+#                           something happened: ASKED / ROTATED / STUCK / FAILED.
 #
 # WHY THIS EXISTS
 # ---------------
@@ -18,7 +22,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck disable=SC1091
 . "$HERE/lib.sh"
-SLUG=${1:?usage: rotate.sh <slug> ask|finish|status}; ACT=${2:?usage: rotate.sh <slug> ask|finish|status}
+SLUG=${1:?usage: rotate.sh <slug> ask|finish|status|auto}; ACT=${2:?usage: rotate.sh <slug> ask|finish|status|auto}
 bf_load "$SLUG"
 [ -n "${BF_WORKTREE:-}" ] || bf_die "ledger for $SLUG has no BF_WORKTREE"
 HANDOFF="$BF_WORKTREE/_bmad/handoff/HANDOFF-latest.md"
@@ -27,6 +31,31 @@ mkdir -p "$LD/.watchdog"
 WORD=CHECKPOINTED
 ctx() { "$HERE/ctx.sh" --path "$BF_WORKTREE" --model "${BF_MODEL:-opus[1m]}"; }
 mtime() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo 0; }
+
+if [ "$ACT" = auto ]; then
+  # Jeff 2026-11-28: builders rotate by themselves at 400k tokens. On 2026-11-27 builders ran
+  # 350-460k on average per turn and peaked at 705k, because nobody acted on CONTEXT lines.
+  limit=${BF_CTX_ROTATE_TOKENS:-400000}; stuck_after=${BF_CTX_STUCK_SECS:-2700}
+  asked=$(cat "$MARK" 2>/dev/null || echo 0)
+  if [ "$asked" -eq 0 ]; then
+    read -r _ _ tok _ <<<"$(ctx)"
+    case "$tok" in ''|*[!0-9]*) exit 0 ;; esac
+    [ "$tok" -ge "$limit" ] || exit 0
+    st=$(bf_builder_state 2>/dev/null || echo unknown)
+    case "$st" in gone|prompt|unsubmitted|rate-limited) exit 0 ;; esac
+    "$0" "$SLUG" ask >/dev/null && echo "ASKED $SLUG at $((tok / 1000))k tokens (limit $((limit / 1000))k)"
+    exit 0
+  fi
+  age=$(( $(date +%s) - asked ))
+  if out=$("$0" "$SLUG" finish 2>&1); then echo "ROTATED $out"; exit 0; fi
+  case "$out" in
+    *"transcript did not change"*) echo "FAILED $SLUG: $out"; exit 0 ;;
+  esac
+  if [ "$age" -ge "$stuck_after" ] && [ ! -f "$MARK.stuck" ]; then
+    touch "$MARK.stuck"; echo "STUCK $SLUG: asked $((age / 60)) min ago, still not finishable: ${out#ERROR: }"
+  fi
+  exit 0
+fi
 
 case "$ACT" in
   ask)
@@ -72,12 +101,12 @@ case "$ACT" in
       read -r _ pct _ _ tr <<<"$(ctx)"
       [ "$tr" != "$oldtr" ] && [ "$pct" != "?" ] && break
     done
-    rm -f "$MARK"
+    rm -f "$MARK" "$MARK.stuck"
     if [ "$tr" = "$oldtr" ]; then
       bf_logline "$SLUG" orchestrator "rotation: /clear sent but the transcript did not change; CHECK THE SCREEN"
       bf_die "the transcript did not change after /clear; peek.sh $SLUG and check by hand"
     fi
     bf_logline "$SLUG" orchestrator "rotated: ${before}% -> ${pct}%, reseeded from $KEEP"
     echo "rotated $SLUG: ${before}% -> ${pct}% (new transcript $(basename "$tr")); handoff kept at $KEEP" ;;
-  *) bf_die "unknown action $ACT (ask|finish|status)" ;;
+  *) bf_die "unknown action $ACT (ask|finish|status|auto)" ;;
 esac

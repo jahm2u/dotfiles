@@ -23,7 +23,8 @@ The full method is `~/.claude/skills/ux-video-review/SKILL.md` §1 (Read it firs
    - **Every change the PR makes gets a focus step.** Right before showing it, read the changed
      element's box (`evaluate_script` with `el => { const r = el.getBoundingClientRect(); return
      [r.x, r.y, r.width, r.height] }` and its uid from `take_snapshot`) and put it on the step:
-     `0:12 -> caption @ x,y,w,h`. The composer eases in to it, holds, and eases back out. At
+     `0:12 -> caption @ x,y,w,h`. The composer eases in to it and holds; it pans to the next
+     focus step's box when that is on the same part of the page, and eases back out otherwise. At
      `1440x900x1` CSS pixels are recording pixels; at another DPR multiply by it.
    - **Pace:** about 2-3 s per step. Labels say what is happening and why it matters ("Suggested
      panel now lists the offer's three best campaigns"), not just the click ("Click Suggested").
@@ -32,6 +33,10 @@ The full method is `~/.claude/skills/ux-video-review/SKILL.md` §1 (Read it firs
    directory; `mv` it to the output directory the moment you stop, so it is never committed), walk the flow with real `click`/`fill`,
    ~1 s on each screen, including the error states, then `screencast_stop`. Take a `take_snapshot`
    only when you need fresh element uids; never pass `includeSnapshot: true`.
+   **Hide dev-server chrome:** against a `next dev` server, before `screencast_start` (and
+   after every full navigation), `evaluate_script` a style `nextjs-portal{display:none!important}`
+   into `document.head`. Next's "N Issues" pill is not the app, and Jeff asked about it
+   (2026-11-08, 1174 v4). Your own helper errors also count there, so keep tap_ring calls valid.
    **Show every tap:** right before each `click`, run `evaluate_script` with the function in
    `~/.claude/skills/ux-video-review/scripts/tap_ring.js` (Read it once) and `args: [<uid>]` of
    the element you are about to click. It draws the tap ring, which holds until your click
