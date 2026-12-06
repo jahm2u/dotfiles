@@ -248,6 +248,14 @@ The `scripts/install.sh` script creates these symlinks:
 - `~/dotfiles/config/raycast` → `~/.config/raycast`
 - `~/dotfiles/config/obsidian` → `~/Library/Mobile Documents/iCloud~md~obsidian/Documents/T/.obsidian`
 - `~/dotfiles/config/khal` → `~/.config/khal`
+- `~/dotfiles/config/claude/{skills,CLAUDE.md,RTK.md}` → `~/.claude/{skills,CLAUDE.md,RTK.md}`
+
+`create_symlink` compares resolved paths, not strings. On a Mac where `~/.claude` is itself a link to
+`config/claude`, `~/.claude/skills` already IS the source, so it logs "already in place" and stops.
+`backup_existing` refuses anything that physically lives inside the repo. Before this guard, a run on
+2026-12-05 moved `config/claude/skills`, `CLAUDE.md` and `RTK.md` to `*.backup.*`, linked each to itself,
+and broke every user skill and `tell-mini` for 14 hours. `scripts/install.test.sh` checks this
+against a throwaway HOME; run it after any change to the linking code.
 
 ### Environment Variables
 

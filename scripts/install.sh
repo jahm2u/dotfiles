@@ -225,8 +225,47 @@ error() {
     echo -e "${RED}[ERROR]${NC} $1"
 }
 
+# Physical path of $1: symlinks resolved in the parents and in the last component (portable: no
+# readlink -f, no python). The path need not exist. A symlink loop stops after 40 hops.
+resolve_path() {
+    local path="$1" dir base link hops=0
+    while :; do
+        dir="$(dirname "$path")"
+        base="$(basename "$path")"
+        if dir="$(cd -P "$dir" 2>/dev/null && pwd)"; then
+            [[ "$dir" == "/" ]] && dir=""
+            path="$dir/$base"
+        fi
+        [[ -L "$path" ]] || break
+        hops=$((hops + 1))
+        [[ $hops -gt 40 ]] && break
+        link="$(readlink "$path")"
+        [[ "$link" == /* ]] || link="$(dirname "$path")/$link"
+        path="$link"
+    done
+    printf '%s\n' "$path"
+}
+
+# Where $1 itself physically sits: its parents resolved, its last component not followed.
+physical_location() {
+    printf '%s/%s\n' "$(resolve_path "$(dirname "$1")")" "$(basename "$1")"
+}
+
+# True when the physical path $1 is the dotfiles repo or lies inside it.
+path_in_repo() {
+    local repo
+    repo="$(resolve_path "$DOTFILES_DIR")"
+    [[ "$1" == "$repo" || "$1" == "$repo"/* ]]
+}
+
 backup_existing() {
     local target="$1"
+    # A target reached through a parent symlink into the repo (~/.claude -> config/claude) IS a
+    # tracked repo file: moving it moved config/claude/skills away on 05/12/2026. Never touch one.
+    if [[ -e "$target" || -L "$target" ]] && path_in_repo "$(physical_location "$target")"; then
+        error "Refusing to back up $target: it is $(physical_location "$target"), inside the dotfiles repo"
+        return 1
+    fi
     if [[ -e "$target" && ! -L "$target" ]]; then
         local backup="${target}.backup.$(date +%Y%m%d_%H%M%S)"
         warn "Backing up existing $target to $backup"
@@ -1057,16 +1096,18 @@ execute_plan() {
 # Execution helper functions (wrap existing logic)
 
 execute_symlinks() {
-    create_symlink "$DOTFILES_DIR/config/aerospace" "$HOME/.config/aerospace" "Aerospace"
-    create_symlink "$DOTFILES_DIR/config/sketchybar" "$HOME/.config/sketchybar" "Sketchybar"
-    create_symlink "$DOTFILES_DIR/config/karabiner" "$HOME/.config/karabiner" "Karabiner"
-    create_symlink "$DOTFILES_DIR/config/hammerspoon" "$HOME/.hammerspoon" "Hammerspoon"
-    create_symlink "$DOTFILES_DIR/config/raycast" "$HOME/.config/raycast" "Raycast"
-    create_symlink "$DOTFILES_DIR/config/khal" "$HOME/.config/khal" "Khal"
+    local rc=0
+    create_symlink "$DOTFILES_DIR/config/aerospace" "$HOME/.config/aerospace" "Aerospace" || rc=1
+    create_symlink "$DOTFILES_DIR/config/sketchybar" "$HOME/.config/sketchybar" "Sketchybar" || rc=1
+    create_symlink "$DOTFILES_DIR/config/karabiner" "$HOME/.config/karabiner" "Karabiner" || rc=1
+    create_symlink "$DOTFILES_DIR/config/hammerspoon" "$HOME/.hammerspoon" "Hammerspoon" || rc=1
+    create_symlink "$DOTFILES_DIR/config/raycast" "$HOME/.config/raycast" "Raycast" || rc=1
+    create_symlink "$DOTFILES_DIR/config/khal" "$HOME/.config/khal" "Khal" || rc=1
     mkdir -p "$HOME/.claude"
-    create_symlink "$DOTFILES_DIR/config/claude/skills" "$HOME/.claude/skills" "Claude skills"
-    create_symlink "$DOTFILES_DIR/config/claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md" "Claude global CLAUDE.md"
-    create_symlink "$DOTFILES_DIR/config/claude/RTK.md" "$HOME/.claude/RTK.md" "Claude RTK.md (imported by CLAUDE.md)"
+    create_symlink "$DOTFILES_DIR/config/claude/skills" "$HOME/.claude/skills" "Claude skills" || rc=1
+    create_symlink "$DOTFILES_DIR/config/claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md" "Claude global CLAUDE.md" || rc=1
+    create_symlink "$DOTFILES_DIR/config/claude/RTK.md" "$HOME/.claude/RTK.md" "Claude RTK.md (imported by CLAUDE.md)" || rc=1
+    return $rc
 }
 
 execute_install_deps() {
@@ -1927,16 +1968,38 @@ create_symlink() {
 
     log "Setting up $description"
 
+    if [[ ! -e "$source" ]]; then
+        error "✗ $description: $source is missing or a symlink loop; not linking"
+        return 1
+    fi
+
     # Create parent directory if it doesn't exist
     mkdir -p "$(dirname "$target")"
 
-    # Backup existing config
-    backup_existing "$target"
+    # The target already reaches the source: an earlier link, or a parent directory that is itself
+    # a link into the repo (~/.claude -> config/claude). Backing it up would move the source.
+    local real_source
+    real_source="$(resolve_path "$source")"
+    if [[ "$(resolve_path "$target")" == "$real_source" ]]; then
+        log "✓ $description already in place ($target -> $real_source)"
+        return 0
+    fi
 
-    # Create symlink
-    ln -sf "$source" "$target"
+    # Backup existing config (refuses anything inside the repo)
+    backup_existing "$target" || { error "✗ Failed to link $description"; return 1; }
 
-    if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
+    # Last guard: the link must not land inside the repo, least of all on the source itself.
+    local link_location
+    link_location="$(physical_location "$target")"
+    if [[ "$link_location" == "$real_source" ]] || path_in_repo "$link_location"; then
+        error "✗ $description: $target is $link_location, inside the dotfiles repo; a link there would point at itself or replace a repo file"
+        return 1
+    fi
+
+    # Create symlink (-n: never descend into an existing link to a directory)
+    ln -sfn "$source" "$target"
+
+    if [[ -L "$target" && "$(readlink "$target")" == "$source" && -e "$target" ]]; then
         log "✓ Successfully linked $description"
     else
         error "✗ Failed to link $description"
@@ -2108,7 +2171,7 @@ install_calendar_launchagent() {
 
     # Backup existing plist if it exists
     if [[ -f "$plist_target" ]]; then
-        backup_existing "$plist_target"
+        backup_existing "$plist_target" || return 1
     fi
 
     # Copy plist and replace HOME_DIR placeholder
@@ -2162,7 +2225,7 @@ install_tm_cleanup_launchagent() {
 
     # Backup existing plist if it exists
     if [[ -f "$plist_target" ]]; then
-        backup_existing "$plist_target"
+        backup_existing "$plist_target" || return 1
     fi
 
     # Copy plist and replace HOME_DIR placeholder
