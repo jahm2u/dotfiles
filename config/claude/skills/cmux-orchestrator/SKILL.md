@@ -33,6 +33,8 @@ $S/wait.sh  <slug> [--for phase] [--timeout s]  # block until the builder's next
 State lives in the PRIMARY checkout at `_bmad/handoff/cmux/<slug>.env` (ledger) and
 `<slug>.log` (every message both ways, timestamped). Gitignored. `ls.sh` reads them.
 
+**Org chats and hives build through Golgi first** (Jeff, 2026-12-07). A session in the orgs, ajuda or jonas hive starts a build with `seatctl golgi task` (baba-fleet: babysit-chat section 4, `liaisons/org-seat/HIVE.md`). It spawns a builder from this skill only as the fallback (no Golgi route for the repo, Golgi down, or `blocked`), and then records the build in Golgi after the merge with `seatctl golgi record`.
+
 ## Preconditions (check once, silently)
 
 - You are inside cmux (`cmux identify --json` prints a `caller.workspace_ref`), herdr (`HERDR_ENV=1`, `HERDR_PANE_ID` set) OR Orca (`TERM_PROGRAM=Orca`, `ORCA_TERMINAL_HANDLE` set). If none, stop and say so: the builder cannot talk back to a terminal that is not a cmux workspace, herdr pane or Orca terminal.
