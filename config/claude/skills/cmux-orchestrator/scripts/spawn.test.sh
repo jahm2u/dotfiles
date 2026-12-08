@@ -40,6 +40,14 @@ pid=; while [ $# -gt 0 ]; do [ "$1" = -p ] && pid=$2; shift; done
 out=$(sed -n "s|^$pid |n|p" "$CASE_DIR/pids"); [ -n "$out" ] || exit 1
 echo "$out"
 LSOF
+# git, except that a case whose origin points at github.com (owner:) does not fetch: origin/main is
+# already local, and the sandbox has no network or credentials.
+REAL_GIT=$(command -v git)
+cat > "$TMP/bin/git" <<GIT
+#!/usr/bin/env bash
+if [ -f "\$CASE_DIR/nofetch" ]; then for a in "\$@"; do [ "\$a" = fetch ] && exit 0; done; fi
+exec "$REAL_GIT" "\$@"
+GIT
 chmod +x "$TMP/bin/"*
 
 git init -q --bare "$TMP/origin.git"
@@ -59,6 +67,19 @@ ledger() { # dir slug surface
   printf 'BF_SLUG=%s\nBF_MUX=cmux\nBF_STATUS=implementing\nBF_BUILDER_WS=workspace:1\nBF_BUILDER_SURFACE=%s\n' "$2" "$3" > "$1/$2.env"
 }
 
+# A stand-in for homelab scripts/gh-bot at $HOME/.local/lib/gh-bot. Written out here on purpose, not
+# copied from the real kit, so the check does not agree with it by construction.
+gh_kit() { # none | ok | nomint
+  local k="$TMP/home/.local/lib/gh-bot"
+  rm -rf "$k"; [ "$1" = none ] && return 0
+  mkdir -p "$k/bin"
+  printf '#!/usr/bin/env bash\ncat <<EOF\nexport PATH="%s/bin:\\$PATH"\nexport GIT_CONFIG_COUNT=2\nexport GIT_CONFIG_KEY_0=credential.https://github.com.helper\nexport GIT_CONFIG_VALUE_0=\nexport GIT_CONFIG_KEY_1=credential.https://github.com.helper\nexport GIT_CONFIG_VALUE_1=x\nexport GIT_AUTHOR_NAME=%s\nexport GIT_COMMITTER_NAME=%s\nexport GH_BOT=1\nEOF\n' \
+    "$k" "'jahm-builder[bot]'" "'jahm-builder[bot]'" > "$k/gh-bot-env"
+  if [ "$1" = ok ]; then printf '#!/usr/bin/env bash\necho ghs_test\n' > "$k/gh-bot-token"
+  else printf '#!/usr/bin/env bash\nexit 1\n' > "$k/gh-bot-token"; fi
+  chmod +x "$k/gh-bot-env" "$k/gh-bot-token"
+}
+
 pass=0 fail=0 count=0
 run_case() {
   local name=$1 load=$2 alive=$3 force=$4 want_rc=$5 slug d ok=1 owner="" model=""
@@ -68,6 +89,7 @@ run_case() {
   printf '%s\n' "$load" > "$d/load"; : > "$d/cmux.calls"; : > "$d/surfaces"
   for s in $alive; do printf '  surface:%s  🔨 x\n' "$s" >> "$d/surfaces"; done
   rm -f "$LEDGER_DIR"/*.env "$OTHER_DIR"/*.env "$THIRD_DIR"/*.env
+  gh_kit none
   while [ $# -gt 0 ]; do
     case "$1" in
       here:*) ledger "$LEDGER_DIR" "${1#here:}" "surface:${1##*-}";;
@@ -77,11 +99,12 @@ run_case() {
       env:*) extra+=("${1#env:}");;
       owner:*) owner=${1#owner:};;
       model:*) model=${1#model:};;
+      kit:*) gh_kit "${1#kit:}";;
       *) break;;
     esac
     shift
   done
-  [ -z "$owner" ] || git -C "$TMP/repo" remote set-url origin "https://github.com/$owner/repo.git"
+  [ -z "$owner" ] || { git -C "$TMP/repo" remote set-url origin "https://github.com/$owner/repo.git"; : > "$d/nofetch"; }
   set +e
   out=$(cd "$TMP/repo" && env -i HOME="$TMP/home" PATH="$TMP/bin:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$TMP" CASE_DIR="$d" ${extra[@]+"${extra[@]}"} \
     bash "$SCRIPTS/spawn.sh" --slug "$slug" --spec "$TMP/spec.md" ${force:+--force} ${model:+--model "$model"} 2>&1); rc=$?
@@ -99,6 +122,8 @@ run_case() {
         [ ! -e "$TMP/repo/.claude/worktrees/wt-$slug" ] || ok=0
         git -C "$TMP/repo" show-ref --verify --quiet "refs/heads/feat/$slug" && ok=0
         grep -q '^new-surface' "$d/cmux.calls" && ok=0;;
+      calls:*) grep -qF -- "${1#calls:}" "$d/cmux.calls" || ok=0;;
+      nocalls:*) grep -qF -- "${1#nocalls:}" "$d/cmux.calls" && ok=0;;
       spawned) [ -d "$TMP/repo/.claude/worktrees/wt-$slug" ] && grep -q '^new-surface' "$d/cmux.calls" || ok=0;;
     esac
     shift
@@ -146,6 +171,18 @@ run_case "a Claude route spawns" 1.00 "" "" 0 \
   env:ANTHROPIC_BASE_URL=https://gw.example spawned
 run_case "a Kimi model asked for on purpose spawns on the /kimi route" 1.00 "" "" 0 \
   "$KIMI" model:k3.1-pro[1m] spawned
+
+# Builders on jahm2u repos act as jahm-builder[bot] (homelab scripts/gh-bot), and fail closed.
+run_case "a jahm2u repo without the gh-bot kit refuses before creating anything" 1.00 "" "" 1 \
+  owner:jahm2u has:"is not installed" has:"BF_GH_BOT=0" untouched
+run_case "a jahm2u repo whose bot token will not mint refuses before creating anything" 1.00 "" "" 1 \
+  owner:jahm2u kit:nomint has:"could not mint" untouched
+run_case "a jahm2u repo spawns its builder as jahm-builder[bot]" 1.00 "" "" 0 \
+  owner:jahm2u kit:ok has:"as jahm-builder[bot]" spawned "ledger:BF_GH_BOT=1" calls:"gh-bot/gh-bot-env')\" && BF_SLUG="
+run_case "BF_GH_BOT=0 spawns a jahm2u builder as jahm2u" 1.00 "" "" 0 \
+  owner:jahm2u kit:ok env:BF_GH_BOT=0 spawned "ledger:BF_GH_BOT=0" nocalls:"gh-bot-env"
+run_case "another owner's repo never gets the bot, kit or not" 1.00 "" "" 0 \
+  owner:jeffheartmp kit:ok spawned "ledger:BF_GH_BOT=0" nocalls:"gh-bot-env"
 
 # node_modules: real APFS clones, never symlinks into the primary (jahm2u/ajuda-brain issue 400).
 # The three paths are written out here on purpose, not read from spawn.sh, so the check cannot

@@ -211,6 +211,26 @@ if [ -n "${GH_TOKEN:-}" ]; then
   GW_ENVS+=(--env "GH_TOKEN=$GH_TOKEN")
   echo "==> gh for the builder pinned to ${GH_OWNER:-the caller GH_TOKEN}"
 fi
+# Builders on jahm2u repos commit, push and open PRs as jahm-builder[bot] (homelab scripts/gh-bot,
+# 2026-12-08), so Jeff can approve their PRs. The app is installed on jahm2u repos only. BF_GH_BOT=0
+# in the orchestrator's env builds as jahm2u instead. Fails closed: a missing kit or a failed mint
+# stops the spawn, because a builder without the bot env would push as Jeff without a word.
+# GH_BOT_KV is the exports minus PATH, for the launchers whose env is set BEFORE the shell's own init
+# (herdr, cmux workspace): zsh init puts /opt/homebrew/bin first again, so there the builder reaches
+# the gh shim by its full path (cmux-builder: GH_BOT=1).
+GH_BOT_DIR="$HOME/.local/lib/gh-bot" GH_BOT=0 GH_BOT_KV=() GH_BOT_ENVARGS=()
+if [ "$GH_OWNER" = jahm2u ] && [ "${BF_GH_BOT:-1}" != 0 ]; then
+  [ -x "$GH_BOT_DIR/gh-bot-env" ] \
+    || bf_die "builders on jahm2u repos act as jahm-builder[bot], but $GH_BOT_DIR is not installed: run homelab scripts/gh-bot/install.sh (or BF_GH_BOT=0 to build as jahm2u)"
+  "$GH_BOT_DIR/gh-bot-token" >/dev/null \
+    || bf_die "could not mint a jahm-builder[bot] token, so the builder could not push or open its PR as the bot (BF_GH_BOT=0 builds as jahm2u)"
+  while IFS= read -r kv; do GH_BOT_KV+=("$kv"); done < <(bash -c 'eval "$("$1/gh-bot-env")"
+    for v in $("$1/gh-bot-env" | sed -n "s/^export \([A-Z0-9_]*\)=.*/\1/p"); do [ "$v" = PATH ] || printf "%s=%s\n" "$v" "${!v}"; done' _ "$GH_BOT_DIR")
+  [ "${#GH_BOT_KV[@]}" -ge 5 ] || bf_die "gh-bot-env printed ${#GH_BOT_KV[@]} exports; expected the git credential and identity set"
+  for kv in "${GH_BOT_KV[@]}"; do GH_BOT_ENVARGS+=(--env "$kv"); done
+  GH_BOT=1
+  echo "==> the builder commits, pushes and opens PRs as jahm-builder[bot]"
+fi
 [ -n "$GW_SRC" ] && echo "==> gateway env for the builder from $GW_SRC (${ANTHROPIC_BASE_URL%%/teamclaude*})" \
   || echo "==> no gateway env in this pane and no cg key: the builder uses its own login / global settings"
 
@@ -304,6 +324,7 @@ BF_MODEL=$MODEL
 BF_EFFORT=$EFFORT
 BF_MODE=$MODE
 BF_MCP=$MCP
+BF_GH_BOT=$GH_BOT
 BF_STATUS=spawning
 BF_PR=
 BF_CREATED=$(bf_now)
@@ -395,6 +416,7 @@ if [ "$MUX" = orca ]; then
       [ "$e" = --env ] && continue
       printf 'export %s=%q\n' "${e%%=*}" "${e#*=}"
     done
+    [ "$GH_BOT" = 1 ] && "$GH_BOT_DIR/gh-bot-env"
   } > "$ENVF"
   CMD="cd '$WT' && . '$ENVF' && rm -f '$ENVF' && $CLAUDE_CMD"
   FOCUSFLAG=(); [ "$FOCUS" = true ] && FOCUSFLAG=(--focus)
@@ -430,6 +452,7 @@ elif [ "$MUX" = herdr ]; then
   ENVS=(--env "BF_SLUG=$SLUG" --env "BF_LEDGER=$LEDGER" --env "BF_ORCH_WS=$ORCH_WS" --env "BF_ORCH_SURFACE=$ORCH_SURFACE"
         --env "BF_WORKTREE=$WT" --env "BF_SPEC=$SPEC_IN_WT" --env "BF_BRANCH=$BRANCH" --env "BF_ISSUE=$ISSUE"
         --env "BF_MUX=herdr" --env "BF_HERDR_SOCKET=$HERDR_SOCK" --env "BF_BMAD_ROOT=$BMAD_ROOT" ${GW_ENVS[@]+"${GW_ENVS[@]}"})
+  ENVS+=(${GH_BOT_ENVARGS[@]+"${GH_BOT_ENVARGS[@]}"})
   FOCUSFLAG=--no-focus; [ "$FOCUS" = true ] && FOCUSFLAG=--focus
   case "$PLACE" in
     tab)
@@ -536,6 +559,7 @@ tab)
   ENVPFX="BF_SLUG='$SLUG' BF_LEDGER='$LEDGER' BF_ORCH_WS='$ORCH_WS' BF_ORCH_SURFACE='$ORCH_SURFACE' BF_WORKTREE='$WT'"
   ENVPFX="$ENVPFX BF_SPEC='$SPEC_IN_WT' BF_BRANCH='$BRANCH' BF_ISSUE='$ISSUE' BF_BMAD_ROOT='$BMAD_ROOT'"
   CMD="$ENVPFX $CLAUDE_CMD"
+  [ "$GH_BOT" = 1 ] && CMD="eval \"\$('$GH_BOT_DIR/gh-bot-env')\" && $CMD"
   echo "==> cmux new-surface in $ORCH_WS ($CLAUDE_CMD)"
   OUT=$(cmux new-surface --type terminal --workspace "$ORCH_WS" \
     --working-directory "$WT" --focus "$FOCUS")
@@ -564,7 +588,7 @@ workspace)
     --cwd "$WT" --focus "$FOCUS" \
     --env "BF_SLUG=$SLUG" --env "BF_LEDGER=$LEDGER" --env "BF_ORCH_WS=$ORCH_WS" --env "BF_ORCH_SURFACE=$ORCH_SURFACE" \
     --env "BF_WORKTREE=$WT" --env "BF_SPEC=$SPEC_IN_WT" --env "BF_BRANCH=$BRANCH" --env "BF_ISSUE=$ISSUE" --env "BF_BMAD_ROOT=$BMAD_ROOT" \
-    ${GW_ENVS[@]+"${GW_ENVS[@]}"} --command "$CLAUDE_CMD")
+    ${GW_ENVS[@]+"${GW_ENVS[@]}"} ${GH_BOT_ENVARGS[@]+"${GH_BOT_ENVARGS[@]}"} --command "$CLAUDE_CMD")
   BUILDER_WS=$(echo "$OUT" | sed -n 's/^OK \(workspace:[0-9]*\).*/\1/p' | tail -1)
   [ -n "$BUILDER_WS" ] || bf_die "could not parse workspace ref from: $OUT"
   bf_set "$SLUG" BF_BUILDER_WS "$BUILDER_WS"

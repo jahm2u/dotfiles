@@ -32,6 +32,11 @@ get() { sed -n "s/^$1=//p" "$SRC_LEDGER" | head -1 | sed "s/^'//; s/'$//"; }
 BRANCH=$(get BF_BRANCH); WT=$(get BF_WORKTREE); SPEC=$(get BF_SPEC); ISSUE=$(get BF_ISSUE)
 MCP=$(get BF_MCP); MODEL=$(get BF_MODEL); EFFORT=$(get BF_EFFORT); MODE=$(get BF_MODE); BMAD_ROOT=$(get BF_BMAD_ROOT)
 ADD_DIRS=$(get BF_ADD_DIRS)
+GH_BOT=$(get BF_GH_BOT)
+if [ "$GH_BOT" = 1 ]; then
+  [ -x "$HOME/.local/lib/gh-bot/gh-bot-env" ] && "$HOME/.local/lib/gh-bot/gh-bot-token" >/dev/null \
+    || bf_die "$SLUG builds as jahm-builder[bot] but the gh-bot kit or its token mint failed; resuming would push as jahm2u"
+fi
 : "${MODEL:=opus[1m]}" "${MODE:=yolo}"
 PEER=${ORCH_PEER:?set ORCH_PEER to the ListAgents name of this session}
 
@@ -119,6 +124,8 @@ ENVF=$(mktemp "${TMPDIR:-/tmp}/bf-env-$SLUG.XXXXXX"); chmod 600 "$ENVF"
   done
   OWNER=$(git -C "$ROOT" remote get-url origin | sed -nE 's#.*github\.com[:/]([^/]+)/.*#\1#p')
   T=$( [ -n "$OWNER" ] && gh auth token --user "$OWNER" 2>/dev/null || true ); [ -n "$T" ] && printf 'export GH_TOKEN=%q\n' "$T"
+  # A builder spawned as jahm-builder[bot] resumes as the bot (spawn.sh, BF_GH_BOT).
+  if [ "$GH_BOT" = 1 ]; then "$HOME/.local/lib/gh-bot/gh-bot-env"; fi
 } > "$ENVF"
 CMD="cd '$WT' && . '$ENVF' && rm -f '$ENVF' && $CLAUDE_CMD"
 if bf_caller_is_orca; then
