@@ -69,7 +69,16 @@ cd /Users/v/repos/01_business/tp/baba-brain/repos/BabaFlow
 node ~/.claude/skills/geo-probe/scripts/probe.js --country gb --url 'https://example.com/?c=...'
 # with a control, which is the point:
 node ~/.claude/skills/geo-probe/scripts/probe.js --country gb --control ca --url '<url>'
+# phone UA, and stop at the cloak's answer (no hop into RedTrack, so no fake click in the funnel):
+node ~/.claude/skills/geo-probe/scripts/probe.js --country ca --url '<tracked link>' --no-follow \
+  --ua 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1'
 ```
+
+**Use `--no-follow` on a partner's tracked link.** Following the 302 lands on the RedTrack click
+URL and records a click in the partner's funnel. The cloak's verdict (302 vs 200 safe page) is the
+first hop. Each probe exits from a different residential IP, so a single safe-page answer can be
+that IP's reputation: repeat per UA before calling it a device rule (2026-12-08: CA passed 7 of 9,
+misses spread across UAs).
 
 It reports, per country: HTTP status, response **byte size**, final URL after redirects,
 hop count, and whether a redirect happened at all. It never follows a redirect into a

@@ -40,9 +40,11 @@ const url = arg('url');
 const country = arg('country');
 const control = arg('control');
 const timeout = Number(arg('timeout') || 20000);
+const userAgent = arg('ua') || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
+const noFollow = process.argv.includes('--no-follow');
 
 if (!url || !country) {
-  console.error("usage: probe.js --country <iso2> [--control <iso2>] --url '<url>' [--timeout ms]");
+  console.error("usage: probe.js --country <iso2> [--control <iso2>] --url '<url>' [--timeout ms] [--ua '<user agent>'] [--no-follow]");
   process.exit(2);
 }
 if (!process.env.NODEMAVEN_API_KEY) {
@@ -59,7 +61,7 @@ async function probe(cc) {
   let current = url;
   let res;
 
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < (noFollow ? 1 : 10); i++) {
     res = await axios.get(current, {
       ...tunnel,
       timeout,
@@ -69,7 +71,7 @@ async function probe(cc) {
       responseType: 'text',
       transformResponse: [(d) => d],
       headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36',
+        'User-Agent': userAgent,
         'Accept': 'text/html,application/xhtml+xml',
       },
     }).catch((e) => {
