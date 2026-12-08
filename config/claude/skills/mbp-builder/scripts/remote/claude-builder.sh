@@ -25,6 +25,16 @@ export ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MOD
 export ANTHROPIC_DEFAULT_HAIKU_MODEL=claude-haiku-5-5 ANTHROPIC_DEFAULT_FABLE_MODEL=claude-fable-5-1
 export MBP_BUILDER="$slug" MBP_BUILDER_POOL="$pool" MBP_BUILDER_IPM="$ipm"
 unset key
+# jahm2u repos: commit, push and gh as jahm-builder[bot] (homelab scripts/gh-bot, 2026-12-08), so Jeff can approve
+# the PRs. The mint goes over ssh to Mini-2024. Fails closed: without the bot env the builder would push as jahm2u.
+# MBB_GH_BOT=0 opts out. The app is not installed on jeffheartmp/meupatrocinio, which keep their own identity.
+owner=$(git remote get-url origin 2>/dev/null | sed -nE 's#.*github\.com[:/]([^/]+)/.*#\1#p')
+if [ "$owner" = jahm2u ] && [ "${MBB_GH_BOT:-1}" != 0 ]; then
+  gb="$HOME/.local/lib/gh-bot"
+  [ -x "$gb/gh-bot-env" ] || { echo "claude-builder.sh: $gb missing (homelab scripts/gh-bot/install.sh); MBB_GH_BOT=0 builds as jahm2u" >&2; exit 3; }
+  "$gb/gh-bot-token" >/dev/null || { echo "claude-builder.sh: could not mint a jahm-builder[bot] token (is mini-2024 reachable?)" >&2; exit 3; }
+  eval "$("$gb/gh-bot-env")"
+fi
 case "$ipm" in
   on) export IPM_WORKER_SLUG="$slug"
       exec "$(command -v claude)" --effort medium --dangerously-skip-permissions ;;

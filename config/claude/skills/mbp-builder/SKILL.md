@@ -23,8 +23,8 @@ The owner decides, and `--pool` overrides only the pool:
 | | `jeffheartmp/*`, `meupatrocinio/*` (MP) | everything else, e.g. `jahm2u/BabaFlow` (TP) |
 |---|---|---|
 | Claude pool | `https://claude.ipmedia.com.br`, `~/.config/claude-gateway/key` | `http://100.127.163.81:3456`, `~/.config/claude-gateway/tp-key` (spec-660: the fleet belongs on the TP pool) |
-| git | `include.path ~/.gitconfig-mp` (jeffheartmp) | the MBP's default credentials; identity `jahm2u <87615519+jahm2u@users.noreply.github.com>` set on the clone only (the MBP has no global identity) |
-| PRs | `GH_CONFIG_DIR=~/.config/gh-mp gh pr create` | plain `gh pr create` (gh is jahm2u) |
+| git | `include.path ~/.gitconfig-mp` (jeffheartmp) | `jahm2u/*`: `claude-builder.sh` evals `~/.local/lib/gh-bot/gh-bot-env`, so commits and pushes are `jahm-builder[bot]` (token minted over `ssh mini-2024`; the launch fails if it cannot mint; `MBB_GH_BOT=0` opts out). The clone's own identity `jahm2u <87615519+jahm2u@users.noreply.github.com>` is the fallback (the MBP has no global identity) |
+| PRs | `GH_CONFIG_DIR=~/.config/gh-mp gh pr create` | `jahm2u/*`: `gh pr create` runs the gh-bot shim (first in `PATH`), so the PR is the bot's and Jeff can approve it. Other owners: plain `gh` (jahm2u) |
 | deps | uv | uv, or `npm ci` when there is a `package-lock.json` (root only; `admin-app` is the builder's job) |
 
 BabaFlow note: `npx mocha <file>` does NOT narrow, because `.mocharc.json`'s spec globs merge with the positional
