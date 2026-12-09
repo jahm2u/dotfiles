@@ -598,7 +598,7 @@ and `dev hive` → `dev-crew`. None points at `builders`.) All three go through 
 
 | Sidebar label | herdr session on the MBP | Repo on the MBP (live checkout) | Brought up by |
 |---------------|--------------------------|----------------------------------|---------------|
-| mbp orgs | `orgs` | `~/repos/01_business/tp/baba-brain` (+ `repos/baba-fleet`) | `org-seat/scripts/up.sh`, LaunchAgent `com.babafleet.orgs-keeper` (every 60 s) |
+| mbp orgs | `orgs` | `~/repos/01_business/tp/baba-brain` (+ `repos/agent-fleet`) | `org-seat/scripts/up.sh`, LaunchAgent `com.babafleet.orgs-keeper` (every 60 s) |
 | dev hive | `dev-crew` | `~/repos/01_business/mp/hive-dev-crew` (`github.com/jeffheartmp/hive-dev-crew`) | `bin/crew up --window`, LaunchAgent `com.jeffheartmp.dev-crew.login` (at login) |
 | mkt crew | `mkt-crew` | `~/repos/01_business/mp/hive-paid-traffic` (`github.com/jeffheartmp/hive-paid-traffic`) | `bin/hive up --janela`, LaunchAgent `com.ipmedia.hive-paid-traffic.login` (at login) |
 
@@ -628,7 +628,7 @@ the live one, so an edit takes effect on the next boot or run, and there is no c
 mini. Commit as **jeffheartmp** (`~/.gitconfig-mp`), not jahm2u, and push. To change them from
 the mini, commit and push there, then `git pull --ff-only` on the MBP. Their human docs live in
 the brain repo `jeffheartmp/hive` (`dev-crew/`, `paid-traffic/`). Agents talk across sessions
-and Macs with `fleet-tell` (`~/.local/bin/fleet-tell` → `baba-fleet/bin/fleet-tell`;
+and Macs with `fleet-tell` (`~/.local/bin/fleet-tell` → `agent-fleet/bin/fleet-tell`;
 `fleet-tell --list`).
 
 Known stale bits (2026-10-17): both crew `CLAUDE.md` files place the brain at
@@ -640,7 +640,7 @@ herdr session (one idle Claude in `~`) still runs. Also on the MBP and down: `de
 
 Session sockets live on the MBP at `~/.config/herdr/sessions/<session>/herdr.sock`.
 The `orgs` session is started and kept alive by
-`baba-fleet/liaisons/org-seat/scripts/up.sh` (idempotent; starts only what is missing),
+`agent-fleet/liaisons/org-seat/scripts/up.sh` (idempotent; starts only what is missing),
 run every 60 s by the `com.babafleet.orgs-keeper` LaunchAgent. It only runs on
 `ORGS_HOST` (default `ts-MacBook-Pro`). The same agent is installed on the mini, where it
 refuses by design, so **never expect `orgs` to run on the mini**.
@@ -670,7 +670,7 @@ tailscale ping -c1 ts-macbook-pro          # 2. reachable?
 nc -z -G 4 ts-macbook-pro 22               # 3. SSH port open? (times out for a minute or so while the MBP wakes)
 herdr machine status                       # 4. per-session: reachable / error
 herdr machine reconnect "mbp orgs"         #    re-auth one machine interactively if needed
-ssh mbp 'export PATH=/opt/homebrew/bin:$PATH; bash ~/repos/01_business/tp/baba-brain/repos/baba-fleet/liaisons/org-seat/scripts/up.sh --no-attach'
+ssh mbp 'export PATH=/opt/homebrew/bin:$PATH; bash ~/repos/01_business/tp/baba-brain/repos/agent-fleet/liaisons/org-seat/scripts/up.sh --no-attach'
                                            # 5. orgs server down: start what's missing
 ```
 

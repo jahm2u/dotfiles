@@ -33,7 +33,7 @@ $S/wait.sh  <slug> [--for phase] [--timeout s]  # block until the builder's next
 State lives in the PRIMARY checkout at `_bmad/handoff/cmux/<slug>.env` (ledger) and
 `<slug>.log` (every message both ways, timestamped). Gitignored. `ls.sh` reads them.
 
-**Org chats and hives build through Golgi first** (Jeff, 2026-12-07). A session in the orgs, ajuda or jonas hive starts a build with `seatctl golgi task` (baba-fleet: babysit-chat section 4, `liaisons/org-seat/HIVE.md`). It spawns a builder from this skill only as the fallback (no Golgi route for the repo, Golgi down, or `blocked`), and then records the build in Golgi after the merge with `seatctl golgi record`.
+**Org chats and hives build through Golgi first** (Jeff, 2026-12-07). A session in the orgs, ajuda or jonas hive starts a build with `seatctl golgi task` (agent-fleet: babysit-chat section 4, `liaisons/org-seat/HIVE.md`). It spawns a builder from this skill only as the fallback (no Golgi route for the repo, Golgi down, or `blocked`), and then records the build in Golgi after the merge with `seatctl golgi record`.
 
 ## Preconditions (check once, silently)
 
