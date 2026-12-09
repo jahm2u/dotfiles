@@ -67,7 +67,7 @@ wrong root, never a clean disk. Output is one tab-separated row per worktree wit
 - **SAFE**: PR merged at exactly this HEAD (or HEAD is already in origin's default branch),
   nothing uncommitted, no process inside.
 - **ASK**: recoverable, but a human decides: closed PR, no PR, untracked files, orphan dirs.
-  "No PR and nothing ahead" is ASK on purpose. The baba-fleet liaison checkouts
+  "No PR and nothing ahead" is ASK on purpose. The agent-fleet liaison checkouts
   (`local/ex`, `local/mt`...) look exactly like that and are in use.
 - **KEEP**: uncommitted changes, commits on no remote, an open PR, or a live process inside.
   Don't offer these for removal. Say why they stay.
@@ -95,7 +95,7 @@ with the captures.
 ## 3. Ask once, then remove
 
 Show the SAFE and ASK rows grouped with sizes, plus the caches and BIG DEV DATA, in one
-`AskUserQuestion` (multiSelect). Never offer the baba-fleet liaison checkouts (`local/ex`, `mt`,
+`AskUserQuestion` (multiSelect). Never offer the agent-fleet liaison checkouts (`local/ex`, `mt`,
 `oh`, `pd`, `tp`) or anything KEEP. Before clearing simulators or emulators, check none is running:
 `xcrun simctl list devices booted` and `pgrep -fl qemu-system`. Then:
 
