@@ -33,6 +33,24 @@ API=${GOLGI_API:-/Users/v/repos/02_personal/homelab/hosts/ct239-golgi/golgi-api.
    (each action), `**Undo:**` with the exact `undo … --apply` command and where the log is kept,
    Docs touched. Attach the undo log to the PR or the work item, never secrets.
 
+## Pitfalls
+
+- **A write whose answer carries a secret does not go through `apply`.** Minting a release token
+  (`POST /api/workspaces/<slug>/release-tokens`) returns the secret once. Send it from a short
+  script that pipes `secret` straight into `hl-secret set <path> token` and prints only the
+  token's id and name; record the undo (`DELETE …/release-tokens/<id>`) in the change-log.
+- **Using the client as a module with the Ops login.** `load_creds('ops')` re-runs
+  `golgi-api.py` itself under `hl-secret`, so an importing script gets the client's usage error.
+  Run the script as `GOLGI_API_REEXEC=1 hl-secret run homelab/golgi/ops-user -- python3 -I
+  script.py`. The Hive login imports without this.
+- **Dispatching is not a plan action.** `POST /api/tasks/:id/develop` answers `overSlots` when the
+  computer is full; that is a question, not a refusal. Homelab tasks need `machineId` of a
+  droplet (Hive's default computer, the MBP, has no homelab checkout); the droplets have no
+  BabaFlow or agent-fleet checkout.
+- **Closing tasks after a release is not yours to plan.** The LaunchAgent `com.homelab.golgi-live`
+  does it every 10 minutes; plan a close only for what it cannot see (a PR that shipped in a
+  repo's first, baseline release).
+
 ## Never
 
 Write without a dry run the person saw, write as Hive what needs an owner, or put a secret in a

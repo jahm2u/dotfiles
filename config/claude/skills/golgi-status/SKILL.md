@@ -22,7 +22,12 @@ API=${GOLGI_API:-/Users/v/repos/02_personal/homelab/hosts/ct239-golgi/golgi-api.
    The last line is the summary; a 403 at a key is normal for Hive.
 3. **Read the files with code, never by cat** (they are large): python3 over `<slug>.json` for
    efforts (`efforts`, each `decideBy`), epics (`perEffort.<id>.epics`), open tasks (`tasks`,
-   status not done), work items (`work`), the queue (`queue`, `work-queue`), and asks.
+   status not done), work items (`work`), the queue (`queue`, `work-queue`). Asks need no
+   snapshot: `python3 -I $API --as ops asks` lists every open ask and unanswered mention across
+   the workspaces, one line each, with who must answer and `needsJeff`.
+   Merged but not live: `python3 -I $API --as ops live --state ~/.local/state/golgi-live/state.json`
+   (a dry run, writes nothing) lists the tasks that would close and the merged work that is not
+   in a production release; `get /api/workspaces/<slug>/unreleased-work` is the raw list.
 4. **Work items by outcome, never by phase.** Group by `outcome` (merged, merge-ready, pr-open,
    halted, ci-failing, diagnosed, skipped, no-pr, none). A phase of `ci` with outcome `merged` is
    merged. For the few that matter, `python3 -I $API --as ops work <code>...` gives one line each.
