@@ -717,8 +717,8 @@ tail -f ~/.config/sketchybar/logs/*.log
 # Check caches
 ls -lh ~/.cache/sketchybar/
 
-# Verify .env
-cat ~/dotfiles/.env | grep -v "^#" | grep -v "^$"
+# Verify .env (key names only; never print the values)
+grep -v "^#" ~/dotfiles/.env | grep -v "^$" | cut -d= -f1
 
 # Test APIs
 source ~/dotfiles/.env
