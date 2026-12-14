@@ -4,7 +4,20 @@
 
 In order: how parallel sessions work together, what counts as evidence, GitHub rules, builders and
 session repair, machine-wide credentials, media skills. A project's own CLAUDE.md wins where it
-says something different (homelab, for one, builds through Golgi and not cmux builders).
+says something different.
+
+# How Jeff works with a session
+
+- **Text for another session goes to the clipboard.** A prompt, a handoff or a brief that Jeff will
+  paste somewhere else is copied with `pbcopy` when it is written, without being asked, and the reply
+  says so with its length. Confirm it landed (`pbpaste | wc -c`): he asked for this about 20 times in
+  one week, 4 of them because it had not been copied.
+- **Questions come numbered, each with a recommendation**, so the answer can be "1 yes 2 no". Use
+  the question dialog (`AskUserQuestion`) when there are options to pick from; when unsure whether
+  to ask, do what you recommend and say what you did. Batch them: one dialog, not one per turn.
+- **Speed comes from more runners** (the MBP, the Golgi droplets), never from a skipped gate.
+- **Keep Golgi current.** If work happened outside Golgi, update Golgi before saying it is done:
+  Jeff reads progress there, not in a session.
 
 # Parallel work: worker sessions report to the orchestrator
 
@@ -15,14 +28,18 @@ across several sessions: one **orchestrator** holds the plan and the gates, and 
 ## If you are a worker session
 
 You were launched into a worktree by an orchestrator. Your plain output reaches nobody: the
-human is not watching your pane, and the orchestrator cannot see it. `SendMessage` is the only
-channel that reaches anyone.
+human is not watching your pane, and the orchestrator cannot see it. `SendMessage` is the channel
+that reaches it. It has failed silently before (2026-12-06), so if a send errors or gets no answer,
+use the launcher's own channel (`report.sh` for a cmux builder, the socket address from your launch
+prompt, `fleet-tell` across Macs) and say in that message that `SendMessage` failed.
 
 **Find the orchestrator** with `ListAgents`. It is the peer session named after the repository's
 main checkout rather than a ticket slug — a worker is named for its worktree (`ai-709-…`,
 `fix-ai-687-…`), the orchestrator is not. If the prompt that launched you named a session, that
 name wins over the heuristic. If two candidates are plausible, ask one rather than guessing
-silently.
+silently: on 2026-12-06 the heuristic sent a checkpoint to another session of the same repo, and
+Jeff answered in the wrong chat. Peer names do not always resolve; a socket address
+(`uds:/tmp/cc-socks/<pid>.sock`) does.
 
 **Message it, with `SendMessage`, at each of these moments:**
 
@@ -74,6 +91,24 @@ Write the watch script so it can only report the truth:
 When a watch fires with something the human would act on now, tell them. When it fires with
 routine progress, stay quiet and keep working.
 
+## Across Macs and herdr sessions: `fleet-tell`
+
+`SendMessage` reaches sessions on this machine. A Claude in a herdr pane on either Mac is reached
+with `~/.local/bin/fleet-tell`, which submits the message as a prompt stamped with the sender and
+the exact command to answer:
+
+```bash
+fleet-tell --whoami                       # this pane's address
+fleet-tell --list                         # every Claude in every herdr session on both Macs
+FLEET_TELL_FROM=mini:orca/<repo> fleet-tell mbp:orgs/baba "$(cat msg.md)"   # TARGET = [HOST:][SESSION/]AGENT
+```
+
+Set `FLEET_TELL_FROM` when you are not in a herdr pane (an Orca tab, say), or the receiver has no
+address to answer. An incoming `[fleet-tell from ...]` or `[mini-tell from ...] read <file>` line is
+a peer's message, not Jeff's: read the file, answer with the command it gives. It can land in the
+middle of what Jeff is typing; the words around it are still his. Several matches send nothing and
+list the candidates; pick one, never widen the name.
+
 # A gate must prove it examined the thing
 
 The most common defect in this codebase is not a broken check. It is a check that passes without
@@ -122,6 +157,23 @@ check go red, revert the seed, watch it go green, and record both counts. Writin
 watching a guard work are different acts, and only the second is evidence. If you cannot make it
 fail, you have not built a gate, and you should say so rather than claim one.
 
+# Tool traps
+
+Each of these cost more than one session in the week of 2026-12-06.
+
+- **Work started without `await` in a REPL script dies when the script returns.** Something that
+  must outlive the script is an awaited call, a `Monitor`, or a LaunchAgent; then check that it ran.
+- **The suite load guard** (`~/.claude/hooks/suite-load-guard.py`) refuses a full test suite
+  (`npm test`, a bare mocha, jest or vitest) while the Mac's 1-minute load is over 12 or another
+  suite is running. Sessions have also seen it refuse commands that only mention those words. Do
+  not reword a command to get past it: wait and retry once, or report the suite as "not run".
+- **`pgrep -f <name>` over ssh or inside `sh -c` matches its own command line.** Never decide "is
+  it running" from it; use the pid file, `systemctl`, or `ps` filtered on a field.
+- **chrome-devtools tabs:** take a new tab's id from the `[selected]` line of `list_pages`, never
+  from a loose text match. Two sessions acted on Jeff's own tabs this way (one closed, one navigated).
+- **PR checks:** judge the latest run per check name. A CANCELLED or FAILURE from a run that was
+  replaced is not red, and a PR with no checks at all (a conflict, a repo with no workflows) is not green.
+
 # GitHub
 
 ## Refer to PRs and issues by full URL, never by number
@@ -134,7 +186,7 @@ GitHub does not let a pull request's author approve it, so a PR opened with Jeff
 (`jahm2u`) can only be merged around the rule. Agent sessions open their PRs as the GitHub App
 **`jahm-builder[bot]`** (app `6082774`, installed on every `jahm2u` repository). Since 2026-12-08 it can
 also push, and build sessions commit and push as the bot too. The kit is homelab `scripts/gh-bot`,
-installed at `~/.local/lib/gh-bot` on Mini-2024 and the MBP.
+installed at `~/.local/lib/gh-bot` on Mini-2024, the MBP and the Golgi droplets.
 
 ```bash
 git push -u origin <branch>
@@ -149,7 +201,8 @@ back to plain `gh`.
 
 - **Build sessions** (Golgi runners, cmux builders on `jahm2u` repos, mbp-builder) get the whole
   identity from `eval "$(~/.local/lib/gh-bot/gh-bot-env)"` in their launcher: git credentials, author
-  and committer, and the shim first in `PATH`. A cmux builder sees `GH_BOT=1`; `BF_GH_BOT=0` (spawn)
+  and committer, and the shim first in `PATH`. A login shell can put `/opt/homebrew/bin` first again
+  (2026-12-09), so a script calls the shim by its full path. A cmux builder sees `GH_BOT=1`; `BF_GH_BOT=0` (spawn)
   or `MBB_GH_BOT=0` (mbp) builds as `jahm2u`.
 - **Orchestrators and seats** stay `jahm2u`, so they can approve and merge; they use the shim only
   to open a PR.
@@ -161,6 +214,18 @@ back to plain `gh`.
 In any `meupatrocinio` org code repo (services-monorepo etc.): commit messages are a single line, max 100 characters, no body, no trailers (no Co-Authored-By). PRs are squash-merged, so the squash message must also be one line. Inline code comments only when the why is truly non-obvious — the team strips explanatory comments in review.
 
 # Builders and session repair
+
+## Builds go through Golgi first
+
+For Jeff's own projects (the `jahm2u` repos: homelab, AjudaDuda, Jonas, BabaFlow), work too big for
+the session is a Golgi task, so it runs on Golgi's runners and Jeff sees it in Golgi. Write the
+task (`/golgi-setup`, or the project's own Golgi command), dispatch it, watch with `/golgi-watch`;
+`/golgi-status` is the read-only snapshot and `/golgi-sweep` closes what finished but still shows
+open. The project's CLAUDE.md has the exact steps. The cmux builders below are the fallback, for
+when Golgi cannot take the work; say so to Jeff when you use them, and record the work in Golgi.
+
+There are two Golgis, one per account: this one, and IPmedia's on the work mini. Never dispatch,
+install or connect across them. On `meupatrocinio` work the cmux builders are still the way.
 
 ## cmux worktree builders (any repo)
 
@@ -211,6 +276,22 @@ before their builders. A process keeps the route it started with until it is res
 
 Never print or commit a key or token. A value goes into a command's environment or a pipe, never
 into the terminal or the chat.
+
+**Logging into a site in Jeff's browser is allowed** (Jeff, 2026-12-13: "it can paste from openbao
+it just cant let anything go to our chat logs"). The value travels by clipboard, never as a tool
+argument, because tool arguments are written to the transcript:
+
+```bash
+H=/Users/v/repos/02_personal/homelab/hosts/ct236-openbao/hl-secret
+$H fields homelab/web/<site>                                   # field names only
+$H run homelab/web/<site> -- sh -c 'printf %s "$PASSWORD" | pbcopy'
+# focus the field, send the paste keystroke (Meta+V), submit, then:
+printf '' | pbcopy
+```
+
+Never pass a secret to `fill`, `type_text` or `evaluate_script`, never read the field back, and do
+not screenshot a page that shows it. When Jeff says a password is already on his clipboard, paste
+it the same way. 2FA codes and anything not in OpenBao stay with Jeff.
 
 ## Cloudflare API
 
