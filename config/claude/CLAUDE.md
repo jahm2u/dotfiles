@@ -1,167 +1,12 @@
 @RTK.md
 
-# cmux worktree builders (any repo)
+# Global instructions
 
-Three machine-wide skills in `~/.claude/skills/` let the session Jeff is talking to farm out a
-single-goal change to a fresh Claude in its own git worktree and cmux workspace, and stay in
-control over cmux:
+In order: how parallel sessions work together, what counts as evidence, GitHub rules, builders and
+session repair, machine-wide credentials, media skills. A project's own CLAUDE.md wins where it
+says something different (homelab, for one, builds through Golgi and not cmux builders).
 
-- `/cmux-orchestrator` -- write a bmad-build plan (Intent + Boundaries only, from `plan-template.md`), `scripts/spawn.sh`
-  it (`--model 'sonnet[1m]' --effort medium` by default since 4 Dec 2026; `--model 'opus[1m]'` only for a bug whose ticket proposes its own fix or names paths in money, permission or concurrency code, with the spec line "Treat the ticket's fix as a proposal. Find every path that does this before you plan."; `--dangerously-skip-permissions` by default (Jeff 2026-10-25: "all builders should be launched with the yolo dangerous permissions thing"; `--mode auto` opts back); branch off `origin/main`, worktree at
-  `.claude/worktrees/wt-<slug>`), then supervise: builder messages arrive in YOUR prompt as
-  `[builder <slug>] <phase>: ...`; answer with `scripts/tell.sh <slug> "..."`, look with
-  `scripts/peek.sh`, list with `scripts/ls.sh`. You decide when it merges.
-- `/cmux-builder` -- what the spawned session runs. Implements the spec through `bmad-build` (the new BMAD, rendered against the BMAD root spawn resolves),
-  relays every bmad-build HALT to the orchestrator instead of answering it, runs two LOCAL reviews
-  before the PR (a `/code-review` subagent, then `scripts/codex-review.sh`: Codex gpt-6-astra, low
-  effort, `--yolo`, in a `🔍 review` tab, repeated until no [P0]-[P2]), opens the PR, drives
-  the PR reviewer's loop (re-running Codex on each fix), merges only on `merge`. Reports through `scripts/report.sh <phase> "..."`.
-- `/cmux-trash-collector` -- after `done`: verifies the PR merged and the tree is clean (refuses
-  otherwise; `--force` is a human decision), archives spec/log/deferred-work under
-  `_bmad/handoff/cmux/archive/<slug>/`, exits the builder, closes its workspace, removes the
-  worktree and branch.
-
-Ledger per builder: `<primary checkout>/_bmad/handoff/cmux/<slug>.env` + `.log` (gitignore it
-in each repo). Requires: running inside cmux (`cmux identify`) or herdr (`HERDR_ENV=1`), `gh` auth, and a project that
-has a BMAD root at or above it (`_bmad/scripts/render_skill.py` + `.agents/skills/bmad-build`, normally `tp/baba-brain`) and `uv` installed. Auto mode needs an Opus-class
-model; `--model haiku` falls back to whatever `--mode` you pass.
-Builders start with NO MCP servers (`--strict-mcp-config`): MCP tool descriptions are their
-largest fixed context cost and an Opus builder auto-compacted before its second report with
-BabaFlow's loaded. `spawn.sh --mcp full` opts back in when the spec needs a browser or a project MCP.
-Each repo's builders sit in one pinned, collapsible sidebar group, `🔨 <repo> builders`, with
-the orchestrator's workspace as the first item under the header and builders below it; the
-folder stays while the orchestrator is in it (`--group mine|none` to override).
-**herdr too:** run the orchestrator from a herdr pane (`HERDR_ENV=1`) and the same three skills
-drive herdr instead: builders become `🔨 <slug>` herdr tabs in the orchestrator's workspace, started
-as herdr agents `b-<slug>`, reports arrive via `herdr agent prompt`. The ledger's `BF_MUX` picks the
-backend per builder (absent = cmux), so cmux builders and herdr builders coexist.
-**Orca too:** run the orchestrator from an Orca.app terminal (`TERM_PROGRAM=Orca`) and builders
-become `🔨 <slug>` Orca terminal tabs in the orchestrator's Orca worktree (`BF_MUX=orca`); phases
-show in the tab title. lib.sh's `bf_orca` calls the app's bundled CLI directly: `/usr/local/bin/orca` only works when it is a symlink into the app (it is on mini-mp), not a copy.
-
-# Stalled sessions and route changes (`/session-doctor`)
-
-When sessions stall (429s, a gateway seat out of quota or credits), after `cg on`/`cg off`, or
-when tabs pile up, run `/session-doctor`. `scan.py` is read-only and lists every Orca session
-with its route, last-turn error, context and role, plus dead tabs, old-route daemons and
-leftover ledgers. `restart.sh` resumes one session in a new tab with the same conversation,
-model and flags, re-points builder ledgers, and nudges it to continue. Restart orchestrators
-before their builders. A process keeps the route it started with until it is restarted.
-
-# Gemini API key (machine-wide)
-
-A Google Gemini API key lives at `~/.config/gemini/api_key` (mode 600; also honoured as
-`$GEMINI_API_KEY`). Use it for anything Gemini-shaped: YouTube transcripts/summaries (Gemini
-takes a YouTube URL directly as `file_data`, so no yt-dlp or captions needed), long-document or
-video/audio understanding, or a second-opinion model. Helper, stdlib only:
-
-```bash
-~/.config/gemini/gemini.py yt-transcript "<youtube-url>" --out /tmp/yt/<id>.md   # verbatim, [mm:ss] stamps
-~/.config/gemini/gemini.py yt-summary    "<youtube-url>"                          # key points
-~/.config/gemini/gemini.py prompt        "<text>" [--model gemini-2.5-pro]        # default gemini-2.5-flash
-```
-
-REST endpoint if calling directly: `POST https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent`
-with header `x-goog-api-key`. Never print or commit the key; write transcripts to a file and summarise, don't paste them whole.
-
-On the mini the same key is at `~/.config/gemini/api-key` (hyphen, chmod 600). Source is the
-moderation bot's dev key in SSM (`/ipmedia-approvalbot-dev/gemini-api-key`, profile `ipmedia-ai`,
-us-east-2); if the file is missing, re-pull it from there without echoing it. To watch or
-summarize a video (YouTube URL or local file) use the `gemini-video` skill
-(`~/.claude/skills/gemini-video/scripts/gemini.py`); it is a good fit for a subagent when the
-notes are long. Keep outputs outside project repos unless asked.
-
-# Cloudflare API (machine-wide)
-
-Jeff's Cloudflare account ("Jeff@thesearchpro.com's Account", id `1a075ec3c5d2074572c9799fbb26d05c`) holds
-ajudaduda.com, ilovejeff.co, babaflow.ai, coderady.com, hamercraft.com and other zones. API tokens
-live in OpenBao, never in a file in a repo. Use them through the homelab vault helper, **use, never
-look**: the value goes into the command's environment, never into a terminal or the chat.
-
-```bash
-H=/Users/v/repos/02_personal/homelab/hosts/ct236-openbao/hl-secret
-$H fields homelab/cloudflare/ajudaduda-zone          # token, token_id, zone_id, account_id
-$H run homelab/cloudflare/ajudaduda-zone -- bash -c 'curl -s -H "Authorization: Bearer $TOKEN" \
-  "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/managed_headers"'
-```
-
-| Vault path | Scope (made 2026-11-21) |
-|---|---|
-| `homelab/cloudflare/ajudaduda-zone` | zone **ajudaduda.com** only: Dynamic URL Redirects **write**, Managed headers read, Transform Rules read, Zone read; plus account-wide **Access: Apps and Policies write**. No DNS, no tunnel, no Workers |
-| (on CT 205) `/root/.cloudflared/api-token` | `duda-tunnel`'s ingress only; it cannot see zones. See `homelab/network/tunnels.md` |
-
-**When a task needs more than these:** don't widen the existing token. Make a new, narrow one. If
-the chrome-devtools MCP is connected, open `https://dash.cloudflare.com/profile/api-tokens` in
-Jeff's Chrome and let him log in (2FA); never type his password. From the logged-in page,
-`evaluate_script` can call the dashboard's own API. List permission groups with
-`GET /api/v4/user/tokens/permission_groups`, then create the token with `POST /api/v4/user/tokens`.
-Have the page write the new value to the clipboard (`navigator.clipboard.writeText`) and return
-only the token id, the length and a sha256 prefix. Then run
-`pbpaste | $H set homelab/cloudflare/<name> token` and `printf '' | pbcopy`, and verify with
-`/client/v4/user/tokens/verify` through `$H run`. Record the new path in this table and in
-`homelab/ops/secrets-inventory.md`.
-
-# OpenAI API key (machine-wide)
-
-An OpenAI API key lives at `~/.config/openai/api-key` (mode 600, one line; copied from mini-mp on
-2026-10-18, and mini-mp has it at the same path). Use it for image generation and editing
-(`gpt-image-1`), a second-opinion model, or anything else OpenAI-shaped. Codex doesn't need it,
-because Codex logs in through ChatGPT. Read it as `$(tr -d '[:space:]' < ~/.config/openai/api-key)`,
-and send it as `Authorization: Bearer`.
-
-For mascot/widget art (consistent character poses as transparent cutouts, status-coloured previews) use
-the `mascot-art` skill, which wraps both keys. For other images use the `openai-image` skill
-(`~/.claude/skills/openai-image/scripts/gen_image.py`). Never print or commit either key. If the
-file is missing, ask Jeff to copy the key and run
-`! pbpaste > ~/.config/openai/api-key && chmod 600 ~/.config/openai/api-key`.
-
-# GitHub builder app: agent-built PRs are not opened as Jeff (machine-wide)
-
-GitHub does not let a pull request's author approve it, so a PR opened with Jeff's own login
-(`jahm2u`) can only be merged around the rule. Agent sessions open their PRs as the GitHub App
-**`jahm-builder[bot]`** (app `6082774`, installed on every `jahm2u` repository). Since 2026-12-08 it can
-also push, and build sessions commit and push as the bot too. The kit is homelab `scripts/gh-bot`,
-installed at `~/.local/lib/gh-bot` on Mini-2024 and the MBP.
-
-```bash
-git push -u origin <branch>
-~/.local/lib/gh-bot/bin/gh pr create --repo jahm2u/<repo> --head <branch> ...   # same for pr edit / comment
-```
-
-The shim mints a one-hour token (Mini: OpenBao `homelab/github/builder-app`; MBP: over `ssh mini-2024`)
-and **fails closed**: no token, no `gh` call. **Never** `GH_TOKEN=$(gh-builder-app-token …) gh …`: a
-failed mint leaves `GH_TOKEN` empty and `gh` silently uses `jahm2u` (it opened
-https://github.com/jahm2u/homelab/pull/155 as Jeff). If the shim fails, report the error; do not fall
-back to plain `gh`.
-
-- **Build sessions** (Golgi runners, cmux builders on `jahm2u` repos, mbp-builder) get the whole
-  identity from `eval "$(~/.local/lib/gh-bot/gh-bot-env)"` in their launcher: git credentials, author
-  and committer, and the shim first in `PATH`. A cmux builder sees `GH_BOT=1`; `BF_GH_BOT=0` (spawn)
-  or `MBB_GH_BOT=0` (mbp) builds as `jahm2u`.
-- **Orchestrators and seats** stay `jahm2u`, so they can approve and merge; they use the shim only
-  to open a PR.
-- `main` on the work repos is PR-only for bots (ruleset "main: PR only for bots", 0 approvals).
-  Not for `meupatrocinio`/`jeffheartmp` repos: the app is not installed there.
-
-# Video and motion skills (third-party, in `~/.claude/skills`)
-
-To make a promo, ad, reel, explainer or any video from code, start with `motion-graphics` (HTML
-scenes rendered in headless Chrome, with an original score) or the `remotion-*` family
-(`remotion-best-practices` routes to the rest: create, captions, render, studio, maps...). For
-animation inside a web app use `animation-design` (LottieFiles / Rive search and embed) and
-`motion-design` (timing, easing, choreography). They were copied from upstream GitHub repos; the
-source commit of each is in `~/.claude/skills/.third-party-motion-skills.txt`. To update one,
-re-copy it from upstream rather than editing it in place.
-
-# Commit messages in meupatrocinio code repos
-
-In any `meupatrocinio` org code repo (services-monorepo etc.): commit messages are a single line, max 100 characters, no body, no trailers (no Co-Authored-By). PRs are squash-merged, so the squash message must also be one line. Inline code comments only when the why is truly non-obvious — the team strips explanatory comments in review.
-
-# Refer to PRs and issues by full URL, never by number
-
-In anything a person reads (Slack messages, PR and ticket comments, docs, emails, and replies to Jeff), a pull request or issue is written as its full URL, e.g. `https://github.com/meupatrocinio/front/pull/4824`. Never write `#4824`, `PR #4824`, `front#4824` or any other bare-number form: the number means nothing outside the repo it belongs to, and readers cannot click it. Commit messages are the only exception, where GitHub's own squash suffix adds the number.
-
-# Worktree and cmux sessions report to the orchestrator
+# Parallel work: worker sessions report to the orchestrator
 
 This is how parallel work always runs here, not a per-task instruction. A long task is split
 across several sessions: one **orchestrator** holds the plan and the gates, and one or more
@@ -221,12 +66,8 @@ Write the watch script so it can only report the truth:
   silent through a crash, a hang and a queue that never starts, and silence is indistinguishable
   from "still running". Before arming, ask: if this failed right now, would my script print
   anything? If not, widen it.
-- **An empty field is not a verdict.** A check with no conclusion yet is pending, not green.
-  Treating a blank as settled will tell you a run passed when it has not started. Match on the
-  values that mean finished, never on "not obviously bad".
-- **Read counts, never exit codes.** A suite that never loaded exits the same way as one that
-  passed, and a wrong path filter reports "no tests found" as a failure rather than as the
-  misconfiguration it is.
+- **The gate rules below hold for a watch too**: read counts, never exit codes, and an empty
+  field is pending, not green. Match on the values that mean finished, never on "not obviously bad".
 - Every pipe stage must flush per line (`grep --line-buffered`, `awk` with `fflush()`), and never
   pipe through `head`, which delivers nothing until its count is reached.
 
@@ -280,3 +121,173 @@ settled reports a run as passed before it has started.
 check go red, revert the seed, watch it go green, and record both counts. Writing a guard and
 watching a guard work are different acts, and only the second is evidence. If you cannot make it
 fail, you have not built a gate, and you should say so rather than claim one.
+
+# GitHub
+
+## Refer to PRs and issues by full URL, never by number
+
+In anything a person reads (Slack messages, PR and ticket comments, docs, emails, and replies to Jeff), a pull request or issue is written as its full URL, e.g. `https://github.com/meupatrocinio/front/pull/4824`. Never write `#4824`, `PR #4824`, `front#4824` or any other bare-number form: the number means nothing outside the repo it belongs to, and readers cannot click it. Commit messages are the only exception, where GitHub's own squash suffix adds the number.
+
+## Agent-built PRs are opened as `jahm-builder[bot]`, not as Jeff
+
+GitHub does not let a pull request's author approve it, so a PR opened with Jeff's own login
+(`jahm2u`) can only be merged around the rule. Agent sessions open their PRs as the GitHub App
+**`jahm-builder[bot]`** (app `6082774`, installed on every `jahm2u` repository). Since 2026-12-08 it can
+also push, and build sessions commit and push as the bot too. The kit is homelab `scripts/gh-bot`,
+installed at `~/.local/lib/gh-bot` on Mini-2024 and the MBP.
+
+```bash
+git push -u origin <branch>
+~/.local/lib/gh-bot/bin/gh pr create --repo jahm2u/<repo> --head <branch> ...   # same for pr edit / comment
+```
+
+The shim mints a one-hour token (Mini: OpenBao `homelab/github/builder-app`; MBP: over `ssh mini-2024`)
+and **fails closed**: no token, no `gh` call. **Never** `GH_TOKEN=$(gh-builder-app-token …) gh …`: a
+failed mint leaves `GH_TOKEN` empty and `gh` silently uses `jahm2u` (it opened
+https://github.com/jahm2u/homelab/pull/155 as Jeff). If the shim fails, report the error; do not fall
+back to plain `gh`.
+
+- **Build sessions** (Golgi runners, cmux builders on `jahm2u` repos, mbp-builder) get the whole
+  identity from `eval "$(~/.local/lib/gh-bot/gh-bot-env)"` in their launcher: git credentials, author
+  and committer, and the shim first in `PATH`. A cmux builder sees `GH_BOT=1`; `BF_GH_BOT=0` (spawn)
+  or `MBB_GH_BOT=0` (mbp) builds as `jahm2u`.
+- **Orchestrators and seats** stay `jahm2u`, so they can approve and merge; they use the shim only
+  to open a PR.
+- `main` on the work repos is PR-only for bots (ruleset "main: PR only for bots", 0 approvals).
+  Not for `meupatrocinio`/`jeffheartmp` repos: the app is not installed there.
+
+## Commit messages in meupatrocinio code repos
+
+In any `meupatrocinio` org code repo (services-monorepo etc.): commit messages are a single line, max 100 characters, no body, no trailers (no Co-Authored-By). PRs are squash-merged, so the squash message must also be one line. Inline code comments only when the why is truly non-obvious — the team strips explanatory comments in review.
+
+# Builders and session repair
+
+## cmux worktree builders (any repo)
+
+Three machine-wide skills in `~/.claude/skills/` let the session Jeff is talking to farm out a
+single-goal change to a fresh Claude in its own git worktree, and stay in control of it:
+
+- `/cmux-orchestrator`: write a bmad-build plan (Intent + Boundaries only), `scripts/spawn.sh` it
+  (branch off `origin/main`, worktree at `.claude/worktrees/wt-<slug>`), then supervise. Builder
+  messages arrive in YOUR prompt as `[builder <slug>] <phase>: ...`; answer with
+  `scripts/tell.sh <slug> "..."`, look with `scripts/peek.sh`, list with `scripts/ls.sh`. You
+  decide when it merges.
+- `/cmux-builder`: what the spawned session runs. Implements the spec through `bmad-build`, relays
+  every bmad-build HALT to the orchestrator instead of answering it, runs two LOCAL reviews before
+  the PR (a `/code-review` subagent, then Codex, repeated until no [P0]-[P2]), opens the PR, drives
+  the PR reviewer's loop, merges only on `merge`.
+- `/cmux-trash-collector`: after `done`. Verifies the PR merged and the tree is clean (refuses
+  otherwise; `--force` is a human decision), archives spec, log and deferred work, closes the
+  workspace, removes the worktree and branch.
+
+Standing decisions. Flags, backends and troubleshooting are in `cmux-orchestrator/SKILL.md`:
+
+- **Model:** `--model 'sonnet[1m]' --effort medium` by default (since 2026-12-04). `--model 'opus[1m]'`
+  only for a bug whose ticket proposes its own fix or names paths in money, permission or
+  concurrency code, with the spec line "Treat the ticket's fix as a proposal. Find every path that
+  does this before you plan."
+- **Permissions:** `--dangerously-skip-permissions` by default (Jeff 2026-10-25: "all builders
+  should be launched with the yolo dangerous permissions thing"); `--mode auto` opts back, needs an
+  Opus-class model, and `--model haiku` falls back to whatever `--mode` you pass.
+- **No MCP servers** in a builder (`--strict-mcp-config`): their tool descriptions are its largest
+  fixed context cost. `spawn.sh --mcp full` opts back in when the spec needs a browser or a project MCP.
+- **Where it runs:** inside cmux (`cmux identify`), a herdr pane (`HERDR_ENV=1`) or an Orca.app
+  terminal (`TERM_PROGRAM=Orca`). The ledger's `BF_MUX` picks the backend per builder, so they coexist.
+- **Ledger** per builder: `<primary checkout>/_bmad/handoff/cmux/<slug>.env` + `.log`; gitignore it
+  in each repo.
+- **Requires** `gh` auth, `uv`, and a BMAD root at or above the project (`_bmad/scripts/render_skill.py`
+  + `.agents/skills/bmad-build`, normally `tp/baba-brain`).
+
+## Stalled sessions and route changes (`/session-doctor`)
+
+When sessions stall (429s, a gateway seat out of quota or credits), after `cg on`/`cg off`, or
+when tabs pile up, run `/session-doctor`. `scan.py` is read-only and lists every Orca session
+with its route, last-turn error, context and role, plus dead tabs, old-route daemons and
+leftover ledgers. `restart.sh` resumes one session in a new tab with the same conversation,
+model and flags, re-points builder ledgers, and nudges it to continue. Restart orchestrators
+before their builders. A process keeps the route it started with until it is restarted.
+
+# Credentials (machine-wide): use, never look
+
+Never print or commit a key or token. A value goes into a command's environment or a pipe, never
+into the terminal or the chat.
+
+## Cloudflare API
+
+Jeff's Cloudflare account ("Jeff@thesearchpro.com's Account", id `1a075ec3c5d2074572c9799fbb26d05c`) holds
+ajudaduda.com, ilovejeff.co, babaflow.ai, coderady.com, hamercraft.com and other zones. API tokens
+live in OpenBao, never in a file in a repo. Use them through the homelab vault helper, **use, never
+look**: the value goes into the command's environment, never into a terminal or the chat.
+
+```bash
+H=/Users/v/repos/02_personal/homelab/hosts/ct236-openbao/hl-secret
+$H fields homelab/cloudflare/ajudaduda-zone          # token, token_id, zone_id, account_id
+$H run homelab/cloudflare/ajudaduda-zone -- bash -c 'curl -s -H "Authorization: Bearer $TOKEN" \
+  "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/managed_headers"'
+```
+
+| Vault path | Scope (made 2026-11-21) |
+|---|---|
+| `homelab/cloudflare/ajudaduda-zone` | zone **ajudaduda.com** only: Dynamic URL Redirects **write**, Managed headers read, Transform Rules read, Zone read; plus account-wide **Access: Apps and Policies write**. No DNS, no tunnel, no Workers |
+| (on CT 205) `/root/.cloudflared/api-token` | `duda-tunnel`'s ingress only; it cannot see zones. See `homelab/network/tunnels.md` |
+
+**When a task needs more than these:** don't widen the existing token. Make a new, narrow one. If
+the chrome-devtools MCP is connected, open `https://dash.cloudflare.com/profile/api-tokens` in
+Jeff's Chrome and let him log in (2FA); never type his password. From the logged-in page,
+`evaluate_script` can call the dashboard's own API. List permission groups with
+`GET /api/v4/user/tokens/permission_groups`, then create the token with `POST /api/v4/user/tokens`.
+Have the page write the new value to the clipboard (`navigator.clipboard.writeText`) and return
+only the token id, the length and a sha256 prefix. Then run
+`pbpaste | $H set homelab/cloudflare/<name> token` and `printf '' | pbcopy`, and verify with
+`/client/v4/user/tokens/verify` through `$H run`. Record the new path in this table and in
+`homelab/ops/secrets-inventory.md`.
+
+## Gemini API key
+
+A Google Gemini API key lives at `~/.config/gemini/api_key` (mode 600; also honoured as
+`$GEMINI_API_KEY`). Use it for anything Gemini-shaped: YouTube transcripts/summaries (Gemini
+takes a YouTube URL directly as `file_data`, so no yt-dlp or captions needed), long-document or
+video/audio understanding, or a second-opinion model. Helper, stdlib only:
+
+```bash
+~/.config/gemini/gemini.py yt-transcript "<youtube-url>" --out /tmp/yt/<id>.md   # verbatim, [mm:ss] stamps
+~/.config/gemini/gemini.py yt-summary    "<youtube-url>"                          # key points
+~/.config/gemini/gemini.py prompt        "<text>" [--model gemini-2.5-pro]        # default gemini-2.5-flash
+```
+
+REST endpoint if calling directly: `POST https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent`
+with header `x-goog-api-key`. Never print or commit the key; write transcripts to a file and summarise, don't paste them whole.
+
+Some machines have it as `~/.config/gemini/api-key` (hyphen, chmod 600) instead; Mini-2024 has
+`api_key` (checked 2026-12-13). Use whichever exists. Source is the
+moderation bot's dev key in SSM (`/ipmedia-approvalbot-dev/gemini-api-key`, profile `ipmedia-ai`,
+us-east-2); if the file is missing, re-pull it from there without echoing it. To watch or
+summarize a video (YouTube URL or local file) use the `gemini-video` skill
+(`~/.claude/skills/gemini-video/scripts/gemini.py`); it is a good fit for a subagent when the
+notes are long. Keep outputs outside project repos unless asked.
+
+## OpenAI API key
+
+An OpenAI API key lives at `~/.config/openai/api-key` (mode 600, one line; copied from mini-mp on
+2026-10-18, and mini-mp has it at the same path). Use it for image generation and editing
+(`gpt-image-1`), a second-opinion model, or anything else OpenAI-shaped. Codex doesn't need it,
+because Codex logs in through ChatGPT. Read it as `$(tr -d '[:space:]' < ~/.config/openai/api-key)`,
+and send it as `Authorization: Bearer`.
+
+For mascot/widget art (consistent character poses as transparent cutouts, status-coloured previews) use
+the `mascot-art` skill, which wraps both keys. For other images use the `openai-image` skill
+(`~/.claude/skills/openai-image/scripts/gen_image.py`). Never print or commit either key. If the
+file is missing, ask Jeff to copy the key and run
+`! pbpaste > ~/.config/openai/api-key && chmod 600 ~/.config/openai/api-key`.
+
+# Media skills
+
+## Video and motion skills (third-party, in `~/.claude/skills`)
+
+To make a promo, ad, reel, explainer or any video from code, start with `motion-graphics` (HTML
+scenes rendered in headless Chrome, with an original score) or the `remotion-*` family
+(`remotion-best-practices` routes to the rest: create, captions, render, studio, maps...). For
+animation inside a web app use `animation-design` (LottieFiles / Rive search and embed) and
+`motion-design` (timing, easing, choreography). They were copied from upstream GitHub repos; the
+source commit of each is in `~/.claude/skills/.third-party-motion-skills.txt`. To update one,
+re-copy it from upstream rather than editing it in place.
