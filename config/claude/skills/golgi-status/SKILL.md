@@ -31,7 +31,12 @@ API=${GOLGI_API:-/Users/v/repos/02_personal/homelab/hosts/ct239-golgi/golgi-api.
 4. **Work items by outcome, never by phase.** Group by `outcome` (merged, merge-ready, pr-open,
    halted, ci-failing, diagnosed, skipped, no-pr, none). A phase of `ci` with outcome `merged` is
    merged. For the few that matter, `python3 -I $API --as ops work <code>...` gives one line each.
-5. **Report**: per workspace, efforts with due dates (overdue first), open tasks by priority,
+5. **Runners, when the question is about builds or quota:**
+   `bash /Users/v/repos/02_personal/homelab/hosts/do-golgi-runners/runner-routes.sh` prints, for each of the six
+   runners, the gateway and default model a new session gets and (droplets) the routes today's sessions took;
+   `DIFF` or `UNREADABLE` lines go in the report. Golgi's own pages show neither. `golgi-api.py runners` says
+   whether each runner is online.
+6. **Report**: per workspace, efforts with due dates (overdue first), open tasks by priority,
    work items by outcome with PR URLs (full URLs, never `#123`), asks waiting with who must
    answer, the queue's next items. Counts, names and dates. Nothing invented: a field you could not
    read is `?`.

@@ -47,6 +47,13 @@ API=${GOLGI_API:-/Users/v/repos/02_personal/homelab/hosts/ct239-golgi/golgi-api.
   computer is full; that is a question, not a refusal. Homelab tasks need `machineId` of a
   droplet (Hive's default computer, the MBP, has no homelab checkout); the droplets have no
   BabaFlow or agent-fleet checkout.
+- **A dispatch is placed only when the item has a session.** Read `overSlots` in the develop answer (the running
+  codes on a full computer); `/api/machines` `activeRunCount` is not the free-slot count and read 0 with every
+  droplet full. After dispatching, `work <code>` must not say `live=unbound phase=-`; if it does, dispatch the
+  same task again when a slot frees (the item code is reused).
+- **A droplet build cannot reach the LAN** (mox, the NAS, CT 224, the vault). When a task's acceptance needs a
+  real capture, take it from the Mini, mask what must be masked, copy it to the droplet and name its path in the
+  task before dispatching; otherwise the build halts in planning with an ask.
 - **Closing tasks after a release is not yours to plan.** The LaunchAgent `com.homelab.golgi-live`
   does it every 10 minutes; plan a close only for what it cannot see (a PR that shipped in a
   repo's first, baseline release).

@@ -41,6 +41,40 @@ API=${GOLGI_API:-/Users/v/repos/02_personal/homelab/hosts/ct239-golgi/golgi-api.
    terminal` (its timeout, the session restarted), arm it again on the codes not yet terminal. Exit 2 means credentials were
    refused: stop and report, don't loop.
 
+## A whole workspace, not named items
+
+When asked to watch a workspace ("keep an eye on babaflow"), arm a Monitor on
+
+```bash
+bash /Users/v/repos/02_personal/homelab/hosts/ct239-golgi/golgi-workspace-watch.sh --as hive babaflow
+```
+
+(`--as ops` for homelab, jonas and claude-gateway; several slugs allowed). It prints `NEW` or `CHANGED` once per
+event (an open ask, an unanswered mention, a halted or CI-failing item, a merged PR whose item is still open) and
+`STILL <kind> <workspace> <code> <minutes>m` every 30 minutes while a halt or an ask stays open. Routine progress
+is not printed: a clean finish is silent. Tell the person about a `STILL` line; it means nobody acted.
+
+## Sessions stuck with no halt in Golgi
+
+Golgi shows a build that stopped on a gateway refusal (a 429 at a seat's limit) or on a dialog only as "waiting
+for your input". When builds run on the droplets, arm a second Monitor beside the item or workspace watch:
+
+```bash
+bash /Users/v/repos/02_personal/homelab/hosts/do-golgi-runners/stall-watch.sh
+```
+
+`STALL golgi-do-N <code> api-error | …`: read the screen before acting. Any prompt wakes it, but it stalls again
+while the session stays pinned to that seat. `STALL … dialog`: read the dialog, never answer it blind. A droplet
+that cannot be read is reported as unreadable, never as "nothing stalled". `--once` gives one pass with counts.
+
+## Typing a line into a build
+
+Only for your own builds, or when the owning orchestrator asks. One line, once, through
+`hosts/do-golgi-runners/relay-type.sh` (its header has the two commands): it refuses on a dialog, on typed text
+in the prompt, on zero or several matching sessions and on a second run, and prints how often the line is on
+screen and in the transcript. Report those counts. Never copy an older relay script, never send Esc, never
+restart or re-dispatch someone else's build.
+
 ## Never
 
 Treat `phase` as the verdict, poll by hand in a loop, or use `--interval` under 5 s without
@@ -51,4 +85,5 @@ Treat `phase` as the verdict, poll by hand in a loop, or use `--interval` under 
 When a watch misses a state, reports one wrongly, or the skill misleads you, fix it in a pull
 request: the skill in the dotfiles repo (`config/claude/skills/golgi-watch/SKILL.md`), the
 `watch` logic in jahm2u/homelab (`hosts/ct239-golgi/golgi-api.py` `terminal_reason`, with a
-test case in `golgi-api.test.py`). Say what the session saw.
+test case in `golgi-api.test.py`; `golgi-workspace-watch.sh`, `session-stalls.sh` and `relay-type.sh`, each
+with a `.test.sh` that has `--seed` bugs). Say what the session saw.
