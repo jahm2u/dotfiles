@@ -107,3 +107,7 @@ watch for a working session. The scan is read-only and takes about 3 seconds.
 
 Restarts drive Orca only. Sessions in cmux, herdr or a plain terminal show up as `(not orca)` and
 must be restarted by hand. Herdr sessions on the MBP are not seen from here at all.
+
+## Order and scope
+
+Run this when sessions stall (429s, a gateway seat out of quota or credits), after `cg on`/`cg off`, or when tabs pile up. Restart orchestrators before their builders. A process keeps the route it started with until it is restarted.

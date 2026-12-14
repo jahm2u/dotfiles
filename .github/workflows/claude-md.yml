@@ -1,0 +1,11 @@
+name: claude-md
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  claude-md:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash config/claude/check-claude-md.sh
