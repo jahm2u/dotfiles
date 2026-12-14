@@ -197,6 +197,11 @@ picks up the new checkpoint exactly once.
   first thing lost to compaction and the most expensive to rediscover.
 - **Landmines are mandatory** if any exist (e.g. "merging to main auto-deploys
   prod"). These are the highest-value lines in a handoff.
+- **Do not carry a landmine that a rule already covers.** Before copying one forward from the
+  previous handoff, grep the project's CLAUDE.md, the global one and the memory index for it. If it
+  is written there, drop it from the handoff; if it bit again this session in spite of the rule,
+  keep it and say the rule is not working. A line carried through eight handoffs with no incident
+  (the `GH_TOKEN=$(…) gh` one, December 2026) is noise that hides the new ones.
 - **Be concrete**: real paths, real commands, real SHAs.
 - **Stay under ~24k characters** in the markdown (the injection cap,
   `MAX_INJECT_CHARS`). If the session is huge, summarise older threads and keep
