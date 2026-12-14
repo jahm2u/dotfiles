@@ -394,3 +394,7 @@ confirms the issue closed, and reports `merged` then `done`. Then run `/cmux-tra
 - Builder's worktree is gone (machine restart wiped it, or it was collected by mistake) but its branch is on origin and its transcript exists: `ORCH_PEER=<your ListAgents name> scripts/resume.sh <slug> [<session-id>]` recreates the worktree at the same path, restores the ledger from the archive pointed at you, and opens a 🔨 tab running `claude --resume` in the builder's own conversation (Orca), or types it into the builder's own pane (herdr). Then SendMessage it what happened and its next step. `collect.sh --force` no longer deletes the remote branch of an unmerged PR, so this path stays open.
 - You want to stop it: `tell.sh <slug> stop` (it reports `failed` and idles), then collect.
 - Two builders needed the same file: that is a split that should have happened at step 1; let the first merge, then `tell.sh <second> "rebase onto origin/main"`.
+
+## Ledger
+
+One ledger per builder: `<primary checkout>/_bmad/handoff/cmux/<slug>.env` + `.log`. Gitignore it in each repo.
