@@ -388,8 +388,11 @@ def main():
     a = ap.parse_args()
     if getattr(a, "via", "") is None:
         top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip()
-        a.via = "duda" if re.search(r"ajuda|duda", os.path.basename(top), re.I) else "baba"
-        print(f"via {a.via} (repo {os.path.basename(top) or '?'})", file=sys.stderr)
+        # The whole path and the origin URL, not the basename: a worktree is named after its task
+        # (Golgi's task-92e3-..., 16 Dec), and a send from one went to Baba's DM instead of the group.
+        origin = subprocess.run(["git", "config", "--get", "remote.origin.url"], capture_output=True, text=True).stdout.strip()
+        a.via = "duda" if re.search(r"ajuda|duda", f"{top} {origin}", re.I) else "baba"
+        print(f"via {a.via} (repo {top or '?'}, origin {origin or '?'})", file=sys.stderr)
     {"send": cmd_send, "text": cmd_text, "replies": cmd_replies, "media": cmd_media}[a.cmd](a)
 
 
