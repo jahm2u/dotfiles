@@ -89,20 +89,28 @@ def _decisions_guard_refuses(repo_root: str) -> bool:
     return False
 
 
-def _logged_created_ats(log_path: Path) -> set[str]:
-    """Every `created_at` already present in the log.
+def _landmine_key(item: object) -> str:
+    """A landmine's identity for de-duplication: its text, case-folded, whitespace collapsed,
+    trailing punctuation dropped. A non-string landmine is compared by its JSON."""
+    text = item if isinstance(item, str) else json.dumps(item, ensure_ascii=False, sort_keys=True)
+    return " ".join(text.casefold().split()).rstrip(" .;:!")
+
+
+def _scan_log(log_path: Path) -> tuple[set[str], set[str]]:
+    """Every `created_at` and every landmine key already present in the log.
 
     Scans the WHOLE file, not just the last record: replaying an older handoff
     after a newer one has been logged still has to be a no-op, and comparing
     against the tail alone would happily append the duplicate.
     """
     if not log_path.exists():
-        return set()
+        return set(), set()
     try:
         lines = [ln for ln in log_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
     except (OSError, UnicodeDecodeError):
-        return set()
+        return set(), set()
     seen: set[str] = set()
+    landmines: set[str] = set()
     for line in lines:
         try:
             record = json.loads(line)
@@ -113,7 +121,39 @@ def _logged_created_ats(log_path: Path) -> set[str]:
         created_at = record.get("created_at")
         if isinstance(created_at, str) and created_at:
             seen.add(created_at)
-    return seen
+        if isinstance(record.get("landmines"), list):
+            landmines.update(_landmine_key(x) for x in record["landmines"])
+    return seen, landmines
+
+
+def _logged_created_ats(log_path: Path) -> set[str]:
+    return _scan_log(log_path)[0]
+
+
+def _drop_repeated_landmines(record: dict[str, object], logged: set[str]) -> None:
+    """Keep only landmines the log has not seen; count the rest in `landmines_repeated`.
+
+    A handoff copies its still-live landmines forward, so without this every session re-logs
+    the same lines (516 landmines in 50 homelab records, 2026-12-17). The count keeps the
+    recurrence as signal without the text.
+    """
+    items = record.get("landmines")
+    if not isinstance(items, list):
+        return
+    fresh, repeated, keys = [], 0, set()
+    for item in items:
+        key = _landmine_key(item)
+        if key in logged or key in keys:
+            repeated += 1
+            continue
+        keys.add(key)
+        fresh.append(item)
+    if fresh:
+        record["landmines"] = fresh
+    else:
+        record.pop("landmines", None)
+    if repeated:
+        record["landmines_repeated"] = repeated
 
 
 def _distil(handoff: dict[str, object]) -> dict[str, object]:
@@ -155,8 +195,15 @@ def run(repo_root: str) -> int:
         # concurrent runs would otherwise both read a log without this
         # `created_at` and both append it.
         with C.exclusive_lock(log_path):
-            if created_at and created_at in _logged_created_ats(log_path):
+            seen, logged_landmines = _scan_log(log_path)
+            if created_at and created_at in seen:
                 sys.stderr.write("learnings for this handoff already logged (idempotent)\n")
+                return 0
+            _drop_repeated_landmines(record, logged_landmines)
+            if not any(record.get(field) for field in MINEABLE_FIELDS):
+                sys.stderr.write(
+                    f"nothing new to log: {record.get('landmines_repeated', 0)} landmine(s) already in the log\n"
+                )
                 return 0
             with log_path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(record, ensure_ascii=False) + "\n")
