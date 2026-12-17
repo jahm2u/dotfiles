@@ -85,6 +85,61 @@ class DecisionsGuardTest(unittest.TestCase):
         self.assertEqual((code, lines), (0, 1))
 
 
+def _root_with(handoff: dict, log_lines: list[dict]) -> Path:
+    root = Path(tempfile.mkdtemp())
+    handoff_dir = root / "_bmad" / "handoff"
+    handoff_dir.mkdir(parents=True)
+    (handoff_dir / "HANDOFF-latest.json").write_text(json.dumps(handoff), encoding="utf-8")
+    if log_lines:
+        (handoff_dir / "learnings-log.jsonl").write_text(
+            "".join(json.dumps(r) + "\n" for r in log_lines), encoding="utf-8"
+        )
+    return root
+
+
+def _last(root: Path) -> dict:
+    lines = (root / "_bmad" / "handoff" / "learnings-log.jsonl").read_text(encoding="utf-8").splitlines()
+    return json.loads(lines[-1])
+
+
+class RepeatedLandminesTest(unittest.TestCase):
+    OLD = {"created_at": "2026-12-15T00:00:00Z", "landmines": ["Never do X over ssh.", "Y bites"]}
+
+    def test_repeated_landmines_dropped_and_counted(self):
+        handoff = {"created_at": "2026-12-16T00:00:00Z", "problems": [{"problem": "p"}],
+                   "landmines": ["never  do x over SSH", "a new one", "a new one."]}
+        root = _root_with(handoff, [self.OLD])
+        code, _, lines = _run(root)
+        self.assertEqual((code, lines), (0, 2))
+        rec = _last(root)
+        self.assertEqual(rec["landmines"], ["a new one"])
+        self.assertEqual(rec["landmines_repeated"], 2)
+
+    def test_all_repeated_and_nothing_else_appends_nothing(self):
+        handoff = {"created_at": "2026-12-16T00:00:00Z", "landmines": ["Y bites."]}
+        root = _root_with(handoff, [self.OLD])
+        code, err, lines = _run(root)
+        self.assertEqual((code, lines), (0, 1))
+        self.assertIn("nothing new to log: 1 landmine", err)
+
+    def test_all_repeated_keeps_problems(self):
+        handoff = {"created_at": "2026-12-16T00:00:00Z", "problems": [{"problem": "p"}], "landmines": ["Y bites"]}
+        root = _root_with(handoff, [self.OLD])
+        code, _, lines = _run(root)
+        self.assertEqual((code, lines), (0, 2))
+        rec = _last(root)
+        self.assertNotIn("landmines", rec)
+        self.assertEqual(rec["landmines_repeated"], 1)
+
+    def test_empty_log_keeps_every_landmine(self):
+        handoff = {"created_at": "2026-12-16T00:00:00Z", "landmines": ["one", "two"]}
+        root = _root_with(handoff, [])
+        code, _, lines = _run(root)
+        self.assertEqual((code, lines), (0, 1))
+        self.assertEqual(_last(root)["landmines"], ["one", "two"])
+        self.assertNotIn("landmines_repeated", _last(root))
+
+
 class NoNodeTest(unittest.TestCase):
     def test_missing_node_warns_and_appends(self):
         root = _root("process.exit(1)\n")

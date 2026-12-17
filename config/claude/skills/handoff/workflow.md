@@ -105,7 +105,10 @@ picks up the new checkpoint exactly once.
 
    This distils `problems` / `landmines` / `decisions` from the JSON into an
    append-only `_bmad/handoff/learnings-log.jsonl`. It is idempotent per handoff
-   (keyed on `created_at`), so running it twice is safe. Over time this log is
+   (keyed on `created_at`), so running it twice is safe. A landmine whose text
+   (case and spacing aside) is already in the log is not written again; the
+   record counts it in `landmines_repeated`, so recurrence stays visible
+   without the copy. Over time this log is
    the raw material for promoting recurring pains into project rules or
    CLAUDE.md entries.
 7. **Render the progress snapshot** (deterministic helper) — this is the FIRST
