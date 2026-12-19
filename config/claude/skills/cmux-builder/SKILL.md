@@ -74,7 +74,8 @@ nested checkout's legacy `_bmad/` tree shadows the brain's and cannot render):
 uv run --no-cache <literal BF_BMAD_ROOT>/_bmad/scripts/render_skill.py --project-root <literal BF_BMAD_ROOT> --skill <literal BF_BMAD_ROOT>/.agents/skills/bmad-build
 ```
 
-Read and follow the one `workflow.md` path it prints, with `$BF_SPEC` as the input. Step-01
+Read and follow what it prints, with `$BF_SPEC` as the input: a 6.x root prints one `read and follow
+<workflow.md>` line, a 7.x root prints the workflow itself, ending in a `FIRST STEP` path. Step-01
 sees a file with `status` frontmatter and routes on it: `draft` → it plans (Code Map, Tasks,
 Verification) and halts at `[A] Approve | [E] Edit`; `ready-for-dev` → it implements straight
 away. The plan stays where spawn put it; `{output_folder}` paths the workflow names
