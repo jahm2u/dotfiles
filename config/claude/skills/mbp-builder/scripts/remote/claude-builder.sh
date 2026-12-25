@@ -5,7 +5,7 @@
 #   pool tp: the TP pool, key ~/.config/claude-gateway/tp-key (jahm2u / BabaFlow work; spec-660 says the fleet
 #            belongs there). TP_POOL_URL overrides the address.
 set -euo pipefail
-model="${1:-claude-opus-5-5}"
+model="${1:-claude-opus-5-6}"
 slug="${2:?usage: claude-builder.sh <model> <slug> [mp|tp] [on|off]}"
 pool="${3:-mp}"
 ipm="${4:-on}"   # off: the ipm plugin is disabled for this session and IPM_WORKER_SLUG is not set, so its worker
@@ -21,8 +21,8 @@ export ANTHROPIC_BASE_URL="$base"
 export ANTHROPIC_API_KEY="$key" CG_KEY="$key"
 export ANTHROPIC_CUSTOM_HEADERS="x-api-key: $key"
 export ANTHROPIC_MODEL="$model" CLAUDE_CODE_SUBAGENT_MODEL="$model"
-export ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5
-export ANTHROPIC_DEFAULT_HAIKU_MODEL=claude-haiku-5-5 ANTHROPIC_DEFAULT_FABLE_MODEL=claude-fable-5-1
+export ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-6 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-6
+export ANTHROPIC_DEFAULT_HAIKU_MODEL=claude-haiku-5-5 ANTHROPIC_DEFAULT_FABLE_MODEL=claude-fable-5-2
 export MBP_BUILDER="$slug" MBP_BUILDER_POOL="$pool" MBP_BUILDER_IPM="$ipm"
 unset key
 # jahm2u repos: commit, push and gh as jahm-builder[bot] (homelab scripts/gh-bot, 2026-12-08), so Jeff can approve
