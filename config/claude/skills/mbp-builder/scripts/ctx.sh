@@ -1,6 +1,6 @@
 #!/bin/bash
 # ctx.sh [slug ...]: context use of each b-* builder on the MBP, read from its transcript.
-# Prints: <slug> <pct> <tokens> <window> <transcript>. MBP builders run claude-opus-5-5
+# Prints: <slug> <pct> <tokens> <window> <transcript>. MBP builders run claude-opus-5-6
 # (remote/claude-builder.sh), a 1M window. ctx.sh divides by 80% of it so its percent matches
 # Claude Code's own meter (measured 2026-11-11: 780,019 tokens = 97%, 88,386 = 11.0%).
 #
@@ -17,7 +17,7 @@ mbb 30 list | while IFS=$'\t' read -r agent _status _pane cwd; do
   case "$agent" in b-*) ;; *) continue ;; esac
   slug=${agent#b-}
   [ "$want" = "  " ] || case "$want" in *" $slug "*) ;; *) continue ;; esac
-  out=$(with_timeout 20 ssh -o ConnectTimeout=10 -o BatchMode=yes "$MBP_HOST" "bash -s -- --path '$cwd' --model claude-opus-5-5" <"$CTX" 2>/dev/null || true)
+  out=$(with_timeout 20 ssh -o ConnectTimeout=10 -o BatchMode=yes "$MBP_HOST" "bash -s -- --path '$cwd' --model claude-opus-5-6" <"$CTX" 2>/dev/null || true)
   [ -n "$out" ] || { echo "$slug ? 0 0 unreadable"; continue; }
   echo "$slug ${out#* }"
 done

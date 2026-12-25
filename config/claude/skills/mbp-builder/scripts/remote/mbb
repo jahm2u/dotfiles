@@ -275,9 +275,9 @@ ROT="$LEDGER/.rotate"
 
 tok_of() { # cwd -> context tokens of the newest main-thread turn, or empty
   [ -x "$B/bin/ctx.sh" ] || return 0
-  "$B/bin/ctx.sh" --path "$1" --model claude-opus-5-5 2>/dev/null | awk '{print $3}'
+  "$B/bin/ctx.sh" --path "$1" --model claude-opus-5-6 2>/dev/null | awk '{print $3}'
 }
-tr_of() { "$B/bin/ctx.sh" --path "$1" --model claude-opus-5-5 2>/dev/null | awk '{print $5}'; }
+tr_of() { "$B/bin/ctx.sh" --path "$1" --model claude-opus-5-6 2>/dev/null | awk '{print $5}'; }
 rlog() { echo "$(date -u +%FT%TZ) $*" >>"$B/rotate.log"; echo "$*"; }
 mtime() { stat -f %m "$1" 2>/dev/null || echo 0; }
 
