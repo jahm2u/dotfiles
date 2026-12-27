@@ -85,7 +85,8 @@ class Output:
     def is_of(self, name, at):
         """Whether line `at` belongs to the file: by the diff header above it, else by the name anywhere."""
         header = next((line[0] for line in reversed(self.lines[:at]) if line[0].startswith("diff --git ")), self.text)
-        return re.search(rf"(?<![\w./-])(?:[ab]/)?{re.escape(name)}(?![\w/-]|\.\w)", header)
+        names = "|".join(map(re.escape, {name, json.dumps(name)[1:-1]}))
+        return re.search(rf"(?<![\w./-])(?:[ab]/)?(?:{names})(?![\w/-]|\.\w)", header)
 
     def position(self, at):
         """The hunk header right above line `at`, None when there is none."""
@@ -128,6 +129,14 @@ def received(transcripts, home):
     return outputs, rounds
 
 
+def path_in(header):
+    """The path of a `--- a/x` or `+++ b/x` line: git ends one with a space in it with a tab, and quotes some."""
+    path = header[4:].split("\t")[0]
+    if path.startswith('"'):
+        path = json.loads(path)
+    return path[2:]
+
+
 def changed_hunks(base):
     """{file: [(position, hunk)]}, a hunk being its non-blank lines in order as (sign, text)."""
     diff = subprocess.run(
@@ -138,9 +147,9 @@ def changed_hunks(base):
         if line.startswith("diff --git "):
             body = False
         elif not body and line.startswith("--- "):
-            old = line[6:]
+            old = path_in(line)
         elif not body and line.startswith("+++ "):
-            name = old if line == "+++ /dev/null" else line[6:]
+            name = old if line == "+++ /dev/null" else path_in(line)
         elif line.startswith("@@"):
             body = True
             files.setdefault(name, []).append((HUNK.match(line)[0], []))
@@ -151,7 +160,8 @@ def changed_hunks(base):
 
 def line_results(files, outputs):
     """{file: [received?]} for every changed line. A line that is long and stands once in the whole
-    diff (an anchor) is proven by its text. A short or repeated one is proven only by its place:
+    diff (an anchor) is proven by its text: an output of `sed -n 1,99p FILE` does not name its file.
+    So a new file that copies one Codex read counts as received. A short or repeated one is proven only by its place:
     - between anchors, by the longest single run of lines that starts at one of the two. Two runs are
       never added up, they could be the same lines of the output;
     - in a hunk without an anchor, by the whole hunk in an output that names the file, at the

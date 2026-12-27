@@ -221,6 +221,8 @@ git -C "$pl" push -q origin HEAD:main 2>/dev/null; git -C "$pl" fetch -q origin;
 round "a file read without its diff: the name is not shown -> unread" "$pl" "$TMP/cov20" file-only 4 '\(0 of 2 '
 round "the file under its name: the removed line is missing" "$pl" "$TMP/cov20" named-file 4 "\(1 of 2 "
 round "its diff in a later round -> clean" "$pl" "$TMP/cov20" clean 0 'code 100 % \(2 of 2 .*-> CLEAN' --unread
+sp=$(new_repo cov21); echo 'x++;' > "$sp/two words.js"; echo 'x++;' > "$sp/quo\"te.js"; git -C "$sp" add -A; git -C "$sp" -c user.email=t@t -c user.name=t commit -q -m names
+round "file names with a space or a quote, received -> clean" "$sp" "$TMP/cov21" clean 0 'code 100 % .*3 files.*-> CLEAN'
 round "repeated lines received -> clean" "$wt" "$TMP/cov11" clean 0 'code 100 % .*-> CLEAN'
 wt=$(big_repo cov12)
 round "finding in a round that was cut" "$wt" "$TMP/cov12" cut-finding 1 '-> 1 to address'
