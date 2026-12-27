@@ -32,6 +32,8 @@ SHOWN=$(git diff origin/main...HEAD)
 case "$FAKE_MODE" in
   cut|cut-finding|empty-review|odd-review) SHOWN=$(printf '%s\n' "$SHOWN" | grep -v 'late line');;
   only-late) SHOWN=$(printf '%s\n' "$SHOWN" | grep 'late line');;
+  half-between) SHOWN=$(printf '%s\n' "$SHOWN" | awk '/x\+\+;/&&++k>10{next} {print}');;
+  second-hunk) SHOWN=$(printf '%s\n' "$SHOWN" | awk '/^@@/{k++} k!=1{print}');;
   first-hunk) SHOWN=$(printf '%s\n' "$SHOWN" | awk '/^@@/&&++k==2{exit} {print}');;
   src-only) SHOWN=$(git diff origin/main...HEAD -- src/a.js);;
   one-of-two) SHOWN=$(git diff origin/main...HEAD -- one.js);;
@@ -208,6 +210,7 @@ wt=$(new_repo cov9); { echo 'const longEnough = 1'; for i in $(seq 20); do echo 
 git -C "$wt" add -A; git -C "$wt" -c user.email=t@t -c user.name=t commit -q -m repeats
 round "repeated lines cut at the end -> each counts" "$wt" "$TMP/cov9" top-only 4 'NOT READ WHOLE.*~  r.js~'
 round "repeated lines cut in the middle -> each counts" "$wt" "$TMP/cov10" ends-only 4 'NOT READ WHOLE.*~  r.js~'
+round "ten of twenty repeated lines between two others -> not twenty" "$wt" "$TMP/cov18" half-between 4 'NOT READ WHOLE.*~  r.js~'
 round "repeated lines received -> clean" "$wt" "$TMP/cov11" clean 0 'code 100 % .*-> CLEAN'
 wt=$(big_repo cov12)
 round "finding in a round that was cut" "$wt" "$TMP/cov12" cut-finding 1 '-> 1 to address'
@@ -227,6 +230,7 @@ git -C "$wt" add -A; git -C "$wt" -c user.email=t@t -c user.name=t commit -q -m 
 { for i in 1 2 3 4 5 6 7 8 9; do echo "same same same"; [ $i != 1 ] && [ $i != 8 ] || echo "added in two places"; done; } > "$wt/h.js"
 git -C "$wt" -c user.email=t@t -c user.name=t -c diff.context=0 commit -qam two; git -C "$wt" config diff.context 0
 round "two equal hunks, one received -> one unread" "$wt" "$TMP/cov16" first-hunk 4 '\(1 of 2 changed lines.*NOT READ WHOLE.*~  h.js~'
+round "the other hunk in a second round -> clean over both" "$wt" "$TMP/cov16" second-hunk 0 "code 100 % .*over 2 round.*-> CLEAN" --unread
 round "two equal hunks, both received -> clean" "$wt" "$TMP/cov17" clean 0 'code 100 % .*-> CLEAN'
 wt=$(big_repo cov15)
 round "output wrapped in JSON is decoded" "$wt" "$TMP/cov15" wrapped 0 'code 100 % .*-> CLEAN'

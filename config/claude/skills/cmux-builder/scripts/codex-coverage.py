@@ -25,6 +25,7 @@ GENERATED = re.compile(r"(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|poe
 SESSION = re.compile(r"^session id: ([0-9a-f-]{36})", re.M)
 ESCAPES = {"n": "\n", "t": "\t", "r": "", "b": "", "f": ""}
 MIN_LENGTH = 12
+HUNK = re.compile(r"@@ [-+,\d ]+ @@")
 
 
 class Unmeasurable(Exception):
@@ -86,6 +87,11 @@ class Output:
         header = next((line[0] for line in reversed(self.lines[:at]) if line[0].startswith("diff --git ")), self.text)
         return re.search(rf"(?<![\w./-])(?:[ab]/)?{re.escape(name)}(?![\w/-]|\.\w)", header)
 
+    def position(self, at):
+        """The hunk header right above line `at`, None when there is none."""
+        header = HUNK.match(self.lines[at - 1][0]) if at else None
+        return header and header[0]
+
     def run(self, hunk, i, at, step):
         """Indexes of the hunk lines that follow i one after the other from line `at` of the output.
         A removed line may be absent: a file that is read directly does not show it."""
@@ -123,7 +129,7 @@ def received(transcripts, home):
 
 
 def changed_hunks(base):
-    """{file: [hunk]}, a hunk being its non-blank lines in order as (sign, text)."""
+    """{file: [(position, hunk)]}, a hunk being its non-blank lines in order as (sign, text)."""
     diff = subprocess.run(
         ["git", "-c", "core.quotepath=off", "diff", "--no-ext-diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", f"{base}...HEAD"],
         check=True, capture_output=True, text=True, errors="replace").stdout
@@ -137,43 +143,54 @@ def changed_hunks(base):
             name = old if line == "+++ /dev/null" else line[6:]
         elif line.startswith("@@"):
             body = True
-            files.setdefault(name, []).append([])
+            files.setdefault(name, []).append((HUNK.match(line)[0], []))
         elif body and line[:1] in ("+", "-", " ") and line[1:].strip():
-            files[name][-1].append((line[0], line[1:].strip()))
-    return {f: hunks for f, hunks in files.items() if any(sign != " " for h in hunks for sign, _ in h)}
+            files[name][-1][1].append((line[0], line[1:].strip()))
+    return {f: hunks for f, hunks in files.items() if any(sign != " " for _, h in hunks for sign, _ in h)}
 
 
 def line_results(files, outputs):
     """{file: [received?]} for every changed line. A line that is long and stands once in the whole
-    diff is proven by its text. A short or repeated one is proven only by its place: in one output it
-    follows on from such a line, or it is part of the whole hunk in an output that names the file;
-    the second of two equal hunks needs a second place in that output."""
+    diff (an anchor) is proven by its text. A short or repeated one is proven only by its place:
+    - between anchors, by the longest single run of lines that starts at one of the two. Two runs are
+      never added up, they could be the same lines of the output;
+    - in a hunk without an anchor, by the whole hunk in an output that names the file, at the
+      position of this hunk or, where no position is shown, once per equal hunk before it."""
     count = {}
     for hunks in files.values():
-        for _, text in (x for h in hunks for x in h):
+        for _, text in (x for _, h in hunks for x in h):
             count[text] = count.get(text, 0) + 1
 
-    def received_lines(name, hunk, equal_before):
-        found = set()
-        for i, (_, text) in enumerate(hunk):
-            if len(text) >= MIN_LENGTH and count[text] == 1:
-                for out in outputs:
-                    for at in out.at.get(text, ()):
-                        found |= out.run(hunk, i, at, 1) | out.run(hunk, i, at, -1)
-        if len(found) < len(hunk):
-            kept = {i for i, (sign, _) in enumerate(hunk) if sign != "-"}
+    def received_lines(name, position, hunk, equal_before):
+        anchors = [i for i, (_, text) in enumerate(hunk) if len(text) >= MIN_LENGTH and count[text] == 1]
+        if not anchors:
             for out in outputs:
-                runs = [out.run(hunk, 0, at, 1) for at in out.at.get(hunk[0][1], ()) if out.is_of(name, at)]
-                whole = [run for run in runs if kept <= run and len(hunk) - 1 in run]
-                if len(whole) > equal_before:
-                    found |= set.union(*whole)
-        return found
+                starts = [at for at in out.at.get(hunk[0][1], ()) if out.is_of(name, at)]
+                runs = [(at, out.run(hunk, 0, at, 1)) for at in starts]
+                kept = {i for i, (sign, _) in enumerate(hunk) if sign != "-"} | {len(hunk) - 1}
+                whole = [(at, run) for at, run in runs if kept <= run]
+                unplaced = [run for at, run in whole if not out.position(at)]
+                here = [run for at, run in whole if out.position(at) == position] or unplaced[equal_before:]
+                if here:
+                    return set.union(*here)
+            return set()
+        found, best = set(), {}
+        for i in anchors:
+            for out in outputs:
+                for at in out.at.get(hunk[i][1], ()):
+                    found.add(i)
+                    for step in (1, -1):
+                        gap = i if step == 1 else max((a for a in anchors if a < i), default=-1)
+                        end = min((a for a in anchors if a > gap), default=len(hunk))
+                        run = {x for x in out.run(hunk, i, at, step) if gap < x < end}
+                        best[gap] = max(best.get(gap, set()), run, key=len)
+        return found.union(*best.values())
 
     results = {}
     for name, hunks in files.items():
         results[name] = []
-        for n, hunk in enumerate(hunks):
-            found = received_lines(name, hunk, hunks[:n].count(hunk))
+        for n, (position, hunk) in enumerate(hunks):
+            found = received_lines(name, position, hunk, [h for _, h in hunks[:n]].count(hunk))
             results[name] += [i in found for i, (sign, _) in enumerate(hunk) if sign != " "]
     return results
 
