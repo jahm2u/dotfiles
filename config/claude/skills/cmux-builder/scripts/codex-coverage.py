@@ -76,7 +76,7 @@ def variants(line):
 class Output:
     def __init__(self, text):
         self.text = text
-        self.lines = [v for v in map(variants, text.split("\n")) if v[0] not in ("", "+", "-")]
+        self.lines = [v for v in map(variants, text.split("\n")) if v[0] not in ("", "+", "-") and not v[0].startswith("\\ No newline at end of file")]
         self.at = {}
         for i, line in enumerate(self.lines):
             for v in set(line):
@@ -92,11 +92,11 @@ class Output:
         header = HUNK.match(self.lines[at - 1][0]) if at else None
         return header and header[0]
 
-    def run(self, hunk, i, at, step):
-        """Indexes of the hunk lines that follow i one after the other from line `at` of the output.
+    def run(self, hunk, i, at, step, end):
+        """Indexes of the hunk lines before `end` that follow i one after the other from line `at` of the output.
         A removed line may be absent: a file that is read directly does not show it."""
         found = {i}
-        while 0 <= i + step < len(hunk):
+        while i + step != end:
             i += step
             if 0 <= at + step < len(self.lines) and hunk[i][1] in self.lines[at + step]:
                 at += step
@@ -166,7 +166,7 @@ def line_results(files, outputs):
         if not anchors:
             for out in outputs:
                 starts = [at for at in out.at.get(hunk[0][1], ()) if out.is_of(name, at)]
-                runs = [(at, out.run(hunk, 0, at, 1)) for at in starts]
+                runs = [(at, out.run(hunk, 0, at, 1, len(hunk))) for at in starts]
                 kept = {i for i, (sign, _) in enumerate(hunk) if sign != "-"} | {len(hunk) - 1}
                 whole = [(at, run) for at, run in runs if kept <= run]
                 unplaced = [run for at, run in whole if not out.position(at)]
@@ -175,15 +175,12 @@ def line_results(files, outputs):
                     return set.union(*here)
             return set()
         found, best = set(), {}
-        for i in anchors:
+        for before, i, after in zip([-1] + anchors, anchors, anchors[1:] + [len(hunk)]):
             for out in outputs:
                 for at in out.at.get(hunk[i][1], ()):
                     found.add(i)
-                    for step in (1, -1):
-                        gap = i if step == 1 else max((a for a in anchors if a < i), default=-1)
-                        end = min((a for a in anchors if a > gap), default=len(hunk))
-                        run = {x for x in out.run(hunk, i, at, step) if gap < x < end}
-                        best[gap] = max(best.get(gap, set()), run, key=len)
+                    for gap, step, end in ((i, 1, after), (before, -1, before)):
+                        best[gap] = max(best.get(gap, set()), out.run(hunk, i, at, step, end), key=len)
         return found.union(*best.values())
 
     results = {}

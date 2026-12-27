@@ -211,6 +211,9 @@ git -C "$wt" add -A; git -C "$wt" -c user.email=t@t -c user.name=t commit -q -m 
 round "repeated lines cut at the end -> each counts" "$wt" "$TMP/cov9" top-only 4 'NOT READ WHOLE.*~  r.js~'
 round "repeated lines cut in the middle -> each counts" "$wt" "$TMP/cov10" ends-only 4 'NOT READ WHOLE.*~  r.js~'
 round "ten of twenty repeated lines between two others -> not twenty" "$wt" "$TMP/cov18" half-between 4 'NOT READ WHOLE.*~  r.js~'
+nl=$(new_repo cov19); printf '1.0.0' > "$nl/version"; git -C "$nl" add -A; git -C "$nl" -c user.email=t@t -c user.name=t commit -q -m v
+git -C "$nl" push -q origin HEAD:main 2>/dev/null; git -C "$nl" fetch -q origin; printf '1.0.1' > "$nl/version"; git -C "$nl" -c user.email=t@t -c user.name=t commit -qam v
+round "a file without a newline at its end, received -> clean" "$nl" "$TMP/cov19" clean 0 'code 100 % \(2 of 2 .*-> CLEAN'
 round "repeated lines received -> clean" "$wt" "$TMP/cov11" clean 0 'code 100 % .*-> CLEAN'
 wt=$(big_repo cov12)
 round "finding in a round that was cut" "$wt" "$TMP/cov12" cut-finding 1 '-> 1 to address'
