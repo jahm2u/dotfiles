@@ -146,13 +146,14 @@ def changed_hunks(base):
 def line_results(files, outputs):
     """{file: [received?]} for every changed line. A line that is long and stands once in the whole
     diff is proven by its text. A short or repeated one is proven only by its place: in one output it
-    follows on from such a line, or it is part of the whole hunk in an output that names the file."""
+    follows on from such a line, or it is part of the whole hunk in an output that names the file;
+    the second of two equal hunks needs a second place in that output."""
     count = {}
     for hunks in files.values():
         for _, text in (x for h in hunks for x in h):
             count[text] = count.get(text, 0) + 1
 
-    def received_lines(name, hunk):
+    def received_lines(name, hunk, equal_before):
         found = set()
         for i, (_, text) in enumerate(hunk):
             if len(text) >= MIN_LENGTH and count[text] == 1:
@@ -162,17 +163,17 @@ def line_results(files, outputs):
         if len(found) < len(hunk):
             kept = {i for i, (sign, _) in enumerate(hunk) if sign != "-"}
             for out in outputs:
-                for at in out.at.get(hunk[0][1], ()):
-                    whole = out.run(hunk, 0, at, 1)
-                    if kept <= whole and len(hunk) - 1 in whole and out.is_of(name, at):
-                        found |= whole
+                runs = [out.run(hunk, 0, at, 1) for at in out.at.get(hunk[0][1], ()) if out.is_of(name, at)]
+                whole = [run for run in runs if kept <= run and len(hunk) - 1 in run]
+                if len(whole) > equal_before:
+                    found |= set.union(*whole)
         return found
 
     results = {}
     for name, hunks in files.items():
         results[name] = []
-        for hunk in hunks:
-            found = received_lines(name, hunk)
+        for n, hunk in enumerate(hunks):
+            found = received_lines(name, hunk, hunks[:n].count(hunk))
             results[name] += [i in found for i, (sign, _) in enumerate(hunk) if sign != " "]
     return results
 

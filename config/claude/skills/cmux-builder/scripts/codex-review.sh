@@ -294,9 +294,14 @@ fi
 c() { grep -cE "^[[:space:]]*- \[$1\]" "$REVIEW" || true; }
 P0=$(c P0) P1=$(c P1) P2=$(c P2) P3=$(c P3)
 BLOCK=$((P0 + P1 + P2))
+if [ $((BLOCK + P3)) -eq 0 ] && grep -qiE 'review comment|\[P[0-9]' "$REVIEW"; then
+  echo "== codex round $N: findings present but not in the '- [Pn]' shape; read them above. (saved: $REVIEW)"
+  logl "round $N: unparsed findings"
+  exit 2
+fi
 # An --unread round does not look at the files of earlier findings, so it cannot clear them: they
 # stand until a round over the whole branch comes back without them (.whole = such a round ended
-# with a review; a failed round has none and clears nothing).
+# with a readable review; a failed round has none and clears nothing).
 OPEN=0
 if [ $UNREAD = 1 ]; then
   for ((r = N - 1; r > 0; r--)); do
@@ -307,11 +312,6 @@ if [ $UNREAD = 1 ]; then
   done
 else
   : > "$P.whole"
-fi
-if [ $((BLOCK + P3)) -eq 0 ] && grep -qiE 'review comment|\[P[0-9]' "$REVIEW"; then
-  echo "== codex round $N: findings present but not in the '- [Pn]' shape; read them above. (saved: $REVIEW)"
-  logl "round $N: unparsed findings"
-  exit 2
 fi
 echo
 COV_RC=0

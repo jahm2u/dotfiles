@@ -30,8 +30,9 @@ printf 'OpenAI Codex v0.160.0\n--------\nworkdir: %s\nmodel: gpt-6-astra\nprovid
 printf '%s\n' "${@: -1}" > "$HOME/last-prompt"
 SHOWN=$(git diff origin/main...HEAD)
 case "$FAKE_MODE" in
-  cut|cut-finding|empty-review) SHOWN=$(printf '%s\n' "$SHOWN" | grep -v 'late line');;
+  cut|cut-finding|empty-review|odd-review) SHOWN=$(printf '%s\n' "$SHOWN" | grep -v 'late line');;
   only-late) SHOWN=$(printf '%s\n' "$SHOWN" | grep 'late line');;
+  first-hunk) SHOWN=$(printf '%s\n' "$SHOWN" | awk '/^@@/&&++k==2{exit} {print}');;
   src-only) SHOWN=$(git diff origin/main...HEAD -- src/a.js);;
   one-of-two) SHOWN=$(git diff origin/main...HEAD -- one.js);;
   top-only) SHOWN=$(printf '%s\n' "$SHOWN" | awk '{print} /longEnough/{n=1} n&&++k==3{exit}');;
@@ -50,6 +51,7 @@ print(json.dumps({"type": "response_item", "payload": {"type": "custom_tool_call
 fi
 case "$FAKE_MODE" in
   empty-review) :;;
+  odd-review) echo 'Review comment: [P1] the loop skips the last item';;
   tracked-finding|cut-finding) printf 'Full review comments:\n\n- [P1] Off by one -- %s/README:1-1\n  The loop skips the last item.\n' "$PWD";;
   *) echo 'The change is small and correct; nothing to flag.';;
 esac
@@ -215,10 +217,18 @@ round "a whole round clears it" "$wt" "$TMP/cov12" clean 0 'code 100 % .*over 3 
 wt=$(big_repo cov13)
 round "finding, then" "$wt" "$TMP/cov13" cut-finding 1 '-> 1 to address'
 round "a whole round that fails" "$wt" "$TMP/cov13" empty-review 2 '.'
-round "--unread after both: the finding is still open" "$wt" "$TMP/cov13" clean 1 '-> 1 of earlier rounds still open' --unread
+round "a whole round whose findings cannot be read" "$wt" "$TMP/cov13" odd-review 2 "not in the"
+round "--unread after all three: the finding is still open" "$wt" "$TMP/cov13" clean 1 '-> 1 of earlier rounds still open' --unread
 wt=$(new_repo cov14); mkdir "$wt/src"; echo 'const sameInBoth = 1' | tee "$wt/a.js" > "$wt/src/a.js"
 git -C "$wt" add -A; git -C "$wt" -c user.email=t@t -c user.name=t commit -q -m same
 round "a.js is not credited with the diff of src/a.js" "$wt" "$TMP/cov14" src-only 4 'NOT READ WHOLE.*~  a.js~'
+wt=$(new_repo cov16); for i in $(seq 9); do echo "same same same"; done > "$wt/h.js"
+git -C "$wt" add -A; git -C "$wt" -c user.email=t@t -c user.name=t commit -q -m base; git -C "$wt" push -q origin HEAD:main 2>/dev/null; git -C "$wt" fetch -q origin
+{ for i in 1 2 3 4 5 6 7 8 9; do echo "same same same"; [ $i != 1 ] && [ $i != 8 ] || echo "added in two places"; done; } > "$wt/h.js"
+git -C "$wt" -c user.email=t@t -c user.name=t -c diff.context=0 commit -qam two; git -C "$wt" config diff.context 0
+round "two equal hunks, one received -> one unread" "$wt" "$TMP/cov16" first-hunk 4 '\(1 of 2 changed lines.*NOT READ WHOLE.*~  h.js~'
+round "two equal hunks, both received -> clean" "$wt" "$TMP/cov17" clean 0 'code 100 % .*-> CLEAN'
+wt=$(big_repo cov15)
 round "output wrapped in JSON is decoded" "$wt" "$TMP/cov15" wrapped 0 'code 100 % .*-> CLEAN'
 count=$((count + 1))
 if python3 - "$HERE" <<'PY'
