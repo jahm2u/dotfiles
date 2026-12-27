@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # codex-review.sh [--base origin/main] [--model gpt-6-astra] [--effort low] [--timeout 540]
-#                 [--no-tab] [--keep-tab]
+#                 [--no-tab] [--keep-tab] [--unread]
 #
 # Local review #2 of the builder loop (after the Claude `/code-review`, before the PR opens
 # and the CT210 reviewer takes over). Codex reviews the COMMITTED diff of this worktree's
@@ -12,6 +12,11 @@
 #       2 = the review failed / timed out (codex may still be running in its tab) / came back
 #           empty, not from the gateway, or in a format with findings this script could not parse
 #       3 = refused before reviewing (dirty tree, no commits, no codex, bad args) -- NOT findings
+#       4 = NOT READ WHOLE: no findings, but over all rounds of this branch Codex received under
+#           95 % of the changed code lines. Re-run with --unread: that round gets only the files
+#           with missing lines. Repeat until it says CLEAN. A coverage that cannot be measured is 2.
+# Why: one long output is cut before Codex receives it, and the review never says so. On 2026-12-27
+# a 1.9 MB diff came back "clean" with 52 % of its code lines received (codex-coverage.py).
 # Codex tags findings [P0]..[P3]; P3 is a nit. P2 is NOT optional: in testing gpt-6-astra
 # rated a plain off-by-one that returned NaN for every input as P2.
 #
@@ -43,7 +48,7 @@ BASE="origin/main"
 MODEL="${CODEX_REVIEW_MODEL:-gpt-6-astra}"
 EFFORT="${CODEX_REVIEW_EFFORT:-low}"
 TIMEOUT=540          # fits inside the builder's 600s Bash ceiling
-TAB=1 KEEP_TAB=0
+TAB=1 KEEP_TAB=0 UNREAD=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --base) BASE=$2; shift 2;;
@@ -52,7 +57,8 @@ while [ $# -gt 0 ]; do
     --timeout) TIMEOUT=$2; shift 2;;
     --no-tab) TAB=0; shift;;
     --keep-tab) KEEP_TAB=1; shift;;
-    -h|--help) sed -n '2,29p' "$0"; exit 0;;
+    --unread) UNREAD=1; shift;;
+    -h|--help) sed -n '2,35p' "$0"; exit 0;;
     *) die "unknown arg $1";;
   esac
 done
@@ -145,7 +151,20 @@ q() { printf '%q' "$1"; }
 # ${arr[@]+...}: bash 3.2 (macOS /bin/bash) trips `set -u` on an empty array otherwise.
 ARGS=(${CG_PRE[@]+"${CG_PRE[@]}"}
       --yolo -c check_for_update_on_startup=false -c "model=$MODEL" -c "model_reasoning_effort=$EFFORT"
-      review --base "$BASE")
+      review)
+COVERAGE="$(cd "$(dirname "$0")" && pwd)/codex-coverage.py"
+# Every earlier round that wrote a review counts; this round's transcript goes last.
+ROUNDS=()
+for ((r = 1; r < N; r++)); do [ -s "$OUTDIR/$SLUG.codex-review-$r.log" ] && ROUNDS+=("$OUTDIR/$SLUG.codex-review-$r.log"); done
+if [ $UNREAD = 1 ]; then
+  [ ${#ROUNDS[@]} -gt 0 ] || die "--unread needs an earlier round of $SLUG in $OUTDIR"
+  FILES=$(python3 "$COVERAGE" --base "$BASE" --unread "${ROUNDS[@]}") || die "the earlier rounds could not be measured (above)"
+  [ -n "$FILES" ] || die "every changed code line was already received in an earlier round; nothing is unread"
+  ARGS+=("Review the changes of this branch against $BASE in the files below, and only those. Read every changed line of each: run \`git diff $BASE...HEAD -- <file>\` for a few files at a time, and when an output says it was truncated, read the rest in smaller parts. The other files were reviewed before; open them only for context.
+$FILES")
+else
+  ARGS+=(--base "$BASE")
+fi
 {
   echo '#!/usr/bin/env bash'
   echo "cd $(q "$WT") || { echo 97 > $(q "$DONE"); exit 97; }"
@@ -244,7 +263,7 @@ while [ ! -e "$DONE" ]; do
     echo "==> answering codex's trust prompt in $SURFACE"
     r_key enter || true
   fi
-  sleep 3
+  sleep "${CODEX_REVIEW_POLL:-3}"
 done
 RC=$(cat "$DONE")
 
@@ -280,7 +299,30 @@ if [ $((BLOCK + P3)) -eq 0 ] && grep -qiE 'review comment|\[P[0-9]' "$REVIEW"; t
   logl "round $N: unparsed findings"
   exit 2
 fi
+# An --unread round does not look at the files of earlier findings, so it cannot clear them: they
+# stand until a round over the whole branch comes back without them (.whole = such a round ended
+# with a readable review; a failed round has none and clears nothing).
+OPEN=0
+if [ $UNREAD = 1 ]; then
+  for ((r = N - 1; r > 0; r--)); do
+    n=$(grep -cE '^[[:space:]]*- \[P[012]\]' "$OUTDIR/$SLUG.codex-review-$r.md" || true)
+    [ "$n" -eq 0 ] || echo "round $r reported $n finding(s) that this --unread round did not check again: $OUTDIR/$SLUG.codex-review-$r.md"
+    OPEN=$((OPEN + n))
+    [ ! -e "$OUTDIR/$SLUG.codex-review-$r.whole" ] || break
+  done
+else
+  : > "$P.whole"
+fi
 echo
-echo "== codex round $N: P0=$P0 P1=$P1 P2=$P2 P3=$P3 -> $([ $BLOCK -eq 0 ] && echo CLEAN || echo "$BLOCK to address") (saved: $REVIEW)"
-logl "round $N: P0=$P0 P1=$P1 P2=$P2 P3=$P3"
-[ $BLOCK -eq 0 ] && exit 0 || exit 1
+COV_RC=0
+python3 "$COVERAGE" --base "$BASE" ${ROUNDS[@]+"${ROUNDS[@]}"} "$TRANSCRIPT" || COV_RC=$?
+EXIT=0
+if [ $BLOCK -gt 0 ]; then VERDICT="$BLOCK to address"; EXIT=1
+elif [ $OPEN -gt 0 ]; then VERDICT="$OPEN of earlier rounds still open, fix them and run a whole round"; EXIT=1
+elif [ $COV_RC = 0 ]; then VERDICT=CLEAN
+elif [ $COV_RC = 4 ]; then VERDICT="NOT READ WHOLE, re-run with --unread"; EXIT=4
+else VERDICT="NO VERDICT, coverage not measured"; EXIT=2
+fi
+echo "== codex round $N: P0=$P0 P1=$P1 P2=$P2 P3=$P3 -> $VERDICT (saved: $REVIEW)"
+logl "round $N: P0=$P0 P1=$P1 P2=$P2 P3=$P3 -> $VERDICT"
+exit $EXIT
