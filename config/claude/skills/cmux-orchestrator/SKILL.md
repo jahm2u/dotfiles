@@ -286,7 +286,8 @@ Before `pr-open` the builder runs one `/code-review` subagent pass, then
 (max 3 rounds, then it asks you). Each Codex round appears as a `🔍 review <slug> #N` tab in
 the builder's workspace -- yours, in tab mode -- and closes itself when done; a tab left open
 means that round FAILED (the transcript is in it, and in `<slug>.codex-review-N.log` beside the
-ledger). Codex only reviews; the builder fixes. It re-runs Codex on every fix it pushes during
+ledger). `NOT READ WHOLE` (exit 4) means no finding but under 95 % of the changed code
+lines received: the builder re-runs with `--unread`, and it is not clean before. Codex only reviews; the builder fixes. It re-runs Codex on every fix it pushes during
 the PR loop. The phase for all of it is `review-round`, so it only moves the pill.
 
 The builder talks to you by typing into YOUR prompt. Its messages arrive as user turns shaped

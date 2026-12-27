@@ -3,12 +3,15 @@
 # on PATH and HOME pointed at a temp dir (so no cg/tpcg is found), and checks the exit code and
 # output per case: watchman cookies are not worktree changes, a review that did not go through
 # the gateway provider is no verdict, and a real tracked change warns without deciding the exit.
+# The stub writes a session record like codex does, so the coverage gate is measured for real:
+# under 95 % of the changed lines, a missing record and an empty diff each have their own exit.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REVIEW_SH="${CODEX_REVIEW_SH:-$HERE/codex-review.sh}"
 LIB="$HERE/../../cmux-orchestrator/scripts/lib.sh"
 [ -f "$LIB" ] || { echo "FAIL lib.sh not found at $LIB"; exit 1; }
 
+export CODEX_REVIEW_POLL=0.2
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin" "$TMP/home/.claude/skills/cmux-orchestrator/scripts"
 ln -s "$LIB" "$TMP/home/.claude/skills/cmux-orchestrator/scripts/lib.sh"
@@ -22,9 +25,26 @@ case "$FAKE_MODE" in
   shim) provider=teamclaude;;
   tracked-clean|tracked-finding) echo changed >> README;;
 esac
-printf 'OpenAI Codex v0.160.0\n--------\nworkdir: %s\nmodel: gpt-6-astra\nprovider: %s\napproval: never\n--------\n' "$PWD" "$provider" >&2
+SID=$(uuidgen | tr A-Z a-z)
+printf 'OpenAI Codex v0.160.0\n--------\nworkdir: %s\nmodel: gpt-6-astra\nprovider: %s\napproval: never\nsession id: %s\n--------\n' "$PWD" "$provider" "$SID" >&2
+printf '%s\n' "${@: -1}" > "$HOME/last-prompt"
+SHOWN=$(git diff origin/main...HEAD)
 case "$FAKE_MODE" in
-  tracked-finding) printf 'Full review comments:\n\n- [P1] Off by one -- %s/README:1-1\n  The loop skips the last item.\n' "$PWD";;
+  cut|cut-finding) SHOWN=$(printf '%s\n' "$SHOWN" | grep -v 'late line');;
+  only-late) SHOWN=$(printf '%s\n' "$SHOWN" | grep 'late line');;
+  no-tests) SHOWN=$(printf '%s\n' "$SHOWN" | grep -v 'expect line');;
+esac
+# The transcript shows everything, as the real one does when the record holds a cut output.
+git diff origin/main...HEAD >&2
+if [ "$FAKE_MODE" != no-record ]; then
+  D="$HOME/.codex/sessions/2026/01/01"; mkdir -p "$D"
+  SHOWN="$SHOWN" SID="$SID" python3 -c '
+import json, os
+print(json.dumps({"type": "session_meta", "payload": {"id": "sub", "parent_thread_id": os.environ["SID"]}}))
+print(json.dumps({"type": "response_item", "payload": {"type": "custom_tool_call_output", "output": os.environ["SHOWN"]}}))' > "$D/rollout-$SID.jsonl"
+fi
+case "$FAKE_MODE" in
+  tracked-finding|cut-finding) printf 'Full review comments:\n\n- [P1] Off by one -- %s/README:1-1\n  The loop skips the last item.\n' "$PWD";;
   *) echo 'The change is small and correct; nothing to flag.';;
 esac
 CODEX
@@ -135,6 +155,39 @@ fallback() { # name slug ledger-env-or-empty check...
 fallback "BF_LEDGER unset -> ledger resolved by slug, log written there" cz "" "logged:$LD/cz.log"
 fallback "BF_LEDGER names a missing file -> ledger resolved by slug" cw "$LD/gone-cw.env" "logged:$LD/cw.log" "absent:$LD/gone-cw.env"
 fallback "slug in two roots -> no ledger writes in either" cd "" "absent:$TMP/dup1/_bmad/handoff/cmux/cd.log" "absent:$TMP/dup2/_bmad/handoff/cmux/cd.log"
+
+big_repo() { # 10 code lines (early and late half), 4 test lines
+  local wt; wt=$(new_repo "$1")
+  for i in 1 2 3 4 5; do echo "const early$i = 'early line $i'"; done > "$wt/a.js"
+  for i in 1 2 3 4 5; do echo "const late$i = 'late line $i'"; done > "$wt/b.js"
+  for i in 1 2 3 4; do echo "expect(x$i) // expect line $i"; done > "$wt/a.test.js"
+  git -C "$wt" add -A; git -C "$wt" -c user.email=t@t -c user.name=t commit -q -m code
+  printf '%s' "$wt"
+}
+round() { # name worktree outdir mode want-rc want-re [args...]
+  local name=$1 wt=$2 od=$3 mode=$4 want_rc=$5 want_re=$6 rc; shift 6
+  count=$((count + 1))
+  set +e
+  out=$(cd "$wt" && env -u CG_ACTIVE -u CG_KEY -u CG_URL -u CG_CODEX_URL -u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u CODEX_HOME \
+        -u BF_SLUG -u BF_LEDGER -u HERDR_ENV -u TERM_PROGRAM HOME="$TMP/home" TMPDIR="$od" FAKE_MODE=$mode PATH="$TMP/bin:$PATH" \
+        bash "$REVIEW_SH" --no-tab --timeout 30 "$@" 2>&1); rc=$?
+  set -e
+  if [ "$rc" -eq "$want_rc" ] && printf '%s\n' "$out" | tr '\n' '~' | grep -Eq "$want_re"; then pass=$((pass + 1)); echo "ok   $name -> rc=$rc"
+  else fail=$((fail + 1)); echo "FAIL $name -> want rc=$want_rc /$want_re/, got rc=$rc:"; printf '%s\n' "$out" | tail -8 | sed 's/^/       /'; fi
+}
+wt=$(big_repo cov1)
+round "half of the code cut, no finding -> not read whole" "$wt" "$TMP/cov1" cut 4 'code 54 % .*tests 100 % \(4 of 4\).*NOT READ WHOLE: under 95 %.*~  b.js~.*-> NOT READ WHOLE, re-run with --unread'
+round "--unread round reads the rest -> clean over both rounds" "$wt" "$TMP/cov1" only-late 0 'code 100 % .*over 2 round.*-> CLEAN' --unread
+count=$((count + 1))
+if grep -q '^b.js$' "$TMP/home/last-prompt" && ! grep -q '^a.js$' "$TMP/home/last-prompt"; then pass=$((pass + 1)); echo "ok   --unread names only the file with missing lines"
+else fail=$((fail + 1)); echo "FAIL --unread names only the file with missing lines"; sed 's/^/       /' "$TMP/home/last-prompt"; fi
+round "--unread with nothing left -> refused" "$wt" "$TMP/cov1" clean 3 'nothing is unread' --unread
+round "--unread without an earlier round -> refused" "$wt" "$TMP/cov2" clean 3 'needs an earlier round' --unread
+round "cut and a finding -> the finding decides" "$wt" "$TMP/cov3" cut-finding 1 'NOT READ WHOLE.*-> 1 to address'
+round "no session record -> no verdict, never 100 %" "$wt" "$TMP/cov4" no-record 2 'NOT MEASURED, no session record.*-> NO VERDICT'
+round "tests not received -> share printed, no limit" "$wt" "$TMP/cov5" no-tests 0 'code 100 % .*tests 0 % \(0 of 4\).*-> CLEAN'
+wt=$(new_repo cov6); git -C "$wt" -c user.email=t@t -c user.name=t revert --no-edit HEAD >/dev/null
+round "commits whose diff is empty -> no verdict, never 100 %" "$wt" "$TMP/cov6" clean 2 'NOT MEASURED, no changed line.*-> NO VERDICT'
 
 echo "$pass passed, $fail failed, $count cases"
 [ "$fail" -eq 0 ] && [ "$pass" -eq "$count" ]
