@@ -63,23 +63,31 @@ def variants(line):
     return s, s[1:].strip(), re.sub(r"^(?:[^\s:]+:)?\d+[:\t -]+", "", s).strip()
 
 
-class Received:
-    def __init__(self):
-        self.lines, self.outputs, self.rounds = set(), [], 0
+class Output:
+    def __init__(self, text):
+        self.text = text
+        self.lines = [v for v in map(variants, text.split("\n")) if v[0] not in ("", "+", "-")]
+        self.at = {}
+        for i, line in enumerate(self.lines):
+            for v in set(line):
+                self.at.setdefault(v, []).append(i)
 
-    def add_round(self, texts):
-        self.rounds += 1
-        for text in texts:
-            lines = {v for line in text.split("\n") for v in variants(line)}
-            self.lines |= lines
-            self.outputs.append((text, lines))
-
-    def beside_name(self, name, line):
-        return any(line in lines and name in text for text, lines in self.outputs)
+    def run(self, hunk, i, at, step):
+        """Indexes of the hunk lines that follow i one after the other from line `at` of the output.
+        A removed line may be absent: a file that is read directly does not show it."""
+        found = {i}
+        while 0 <= i + step < len(hunk):
+            i += step
+            if 0 <= at + step < len(self.lines) and hunk[i][1] in self.lines[at + step]:
+                at += step
+                found.add(i)
+            elif hunk[i][0] != "-":
+                break
+        return found
 
 
 def received(transcripts, home):
-    got = Received()
+    outputs, rounds = [], 0
     for path in transcripts:
         last = path == transcripts[-1]
         with open(path, errors="replace") as fh:
@@ -93,10 +101,11 @@ def received(transcripts, home):
             if os.path.getmtime(record) >= os.path.getctime(path) - 86400:
                 texts += record_outputs(record, session[1])
         if texts:
-            got.add_round(texts)
+            rounds += 1
+            outputs += [Output(t) for t in texts]
         elif last:
             raise Unmeasurable(f"no session record with an output for {session[1]} under {home}/sessions")
-    return got
+    return outputs, rounds
 
 
 def changed_hunks(base):
@@ -120,30 +129,38 @@ def changed_hunks(base):
     return {f: hunks for f, hunks in files.items() if any(sign != " " for h in hunks for sign, _ in h)}
 
 
-def line_results(files, got):
-    """{file: [received?]} for every changed line. A line that is short or stands in several files
-    proves nothing by its text alone: the nearest lines of its hunk that only this file has must
-    have been received too, and without any such line an output naming the file must hold it."""
-    homes = {}
-    for name, hunks in files.items():
+def line_results(files, outputs):
+    """{file: [received?]} for every changed line. A line that is long and stands once in the whole
+    diff is proven by its text. A short or repeated one is proven only by its place: in one output it
+    follows on from such a line, or it is part of the whole hunk in an output that names the file."""
+    count = {}
+    for hunks in files.values():
         for _, text in (x for h in hunks for x in h):
-            homes.setdefault(text, set()).add(name)
+            count[text] = count.get(text, 0) + 1
 
-    def own(text):
-        return len(text) >= MIN_LENGTH and len(homes[text]) == 1
+    def received_lines(name, hunk):
+        found = set()
+        for i, (_, text) in enumerate(hunk):
+            if len(text) >= MIN_LENGTH and count[text] == 1:
+                for out in outputs:
+                    for at in out.at.get(text, ()):
+                        found |= out.run(hunk, i, at, 1) | out.run(hunk, i, at, -1)
+        if len(found) < len(hunk):
+            kept = {i for i, (sign, _) in enumerate(hunk) if sign != "-"}
+            for out in outputs:
+                for at in out.at.get(hunk[0][1], ()) if name in out.text else ():
+                    whole = out.run(hunk, 0, at, 1)
+                    if kept <= whole and len(hunk) - 1 in whole:
+                        found |= whole
+        return found
 
-    def seen(name, hunk, i):
-        text = hunk[i][1]
-        if text not in got.lines:
-            return False
-        if own(text):
-            return True
-        before = next((t for sign, t in reversed(hunk[:i]) if sign != "-" and own(t)), None)
-        after = next((t for sign, t in hunk[i + 1:] if sign != "-" and own(t)), None)
-        near = [t for t in (before, after) if t]
-        return all(t in got.lines for t in near) if near else got.beside_name(name, text)
-
-    return {name: [seen(name, h, i) for h in hunks for i, (sign, _) in enumerate(h) if sign != " "] for name, hunks in files.items()}
+    results = {}
+    for name, hunks in files.items():
+        results[name] = []
+        for hunk in hunks:
+            found = received_lines(name, hunk)
+            results[name] += [i in found for i, (sign, _) in enumerate(hunk) if sign != " "]
+    return results
 
 
 def share(results):
@@ -164,11 +181,11 @@ def main():
             raise Unmeasurable(f"no changed line between {args.base} and HEAD outside generated files")
         if not args.transcripts:
             raise Unmeasurable("no transcript given")
-        got = received(args.transcripts, os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"))
+        outputs, rounds = received(args.transcripts, os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"))
     except (Unmeasurable, OSError, subprocess.CalledProcessError) as e:
         print(f"coverage: NOT MEASURED, {e}", file=sys.stderr if args.unread else sys.stdout)
         return 2
-    results = line_results(files, got)
+    results = line_results(files, outputs)
     tests = {f: r for f, r in results.items() if TEST.search(f)}
     code = {f: r for f, r in results.items() if f not in tests}
     judged = code or tests
@@ -182,7 +199,7 @@ def main():
     if code:
         t_got, t_total, t_percent = share(tests)
         beside = f", tests {t_percent} % ({t_got} of {t_total})" if t_total else ", no tests changed"
-    print(f"coverage: Codex received {whole}{beside}, over {got.rounds} round(s)")
+    print(f"coverage: Codex received {whole}{beside}, over {rounds} round(s)")
     if percent >= MIN_SHARE:
         return 0
     print(f"NOT READ WHOLE: under {MIN_SHARE} %. Files with lines Codex did not receive:")

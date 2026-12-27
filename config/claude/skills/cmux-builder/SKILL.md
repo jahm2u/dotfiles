@@ -177,7 +177,8 @@ this order. Report each with `review-round` ("local claude: 2 major fixed", "cod
    - Exit 4, `NOT READ WHOLE`: no finding, but over all rounds of this branch Codex received under
      95 % of the changed code lines (one long output is cut before it gets there). Not clean. Re-run
      with `--unread`: that round gets only the files with missing lines, named in the output. Repeat
-     until it says CLEAN. Quote the `coverage:` line in your report and the PR body.
+     until it says CLEAN. A finding of an earlier round stays open until a round without `--unread`
+     comes back clean of it. Quote the `coverage:` line in your report and the PR body.
    Done when every P0-P2 left is one you recorded as wrong (Codex will keep repeating it; that
    is not a reason to loop). Stop after 3 rounds that still report P0-P2 you agree with: `question`.
    If it prints `WARNING: codex changed the worktree`, revert what it wrote -- never commit it.

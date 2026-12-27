@@ -33,6 +33,8 @@ case "$FAKE_MODE" in
   cut|cut-finding) SHOWN=$(printf '%s\n' "$SHOWN" | grep -v 'late line');;
   only-late) SHOWN=$(printf '%s\n' "$SHOWN" | grep 'late line');;
   one-of-two) SHOWN=$(git diff origin/main...HEAD -- one.js);;
+  top-only) SHOWN=$(printf '%s\n' "$SHOWN" | awk '{print} /longEnough/{n=1} n&&++k==3{exit}');;
+  ends-only) SHOWN=$(printf '%s\n' "$SHOWN" | awk '/x\+\+;/&&++k>2&&k<19{next} {print}');;
   long-only) SHOWN=$(printf '%s\n' "$SHOWN" | grep -v 'x++;');;
   no-tests) SHOWN=$(printf '%s\n' "$SHOWN" | grep -v 'expect line');;
 esac
@@ -174,7 +176,7 @@ round() { # name worktree outdir mode want-rc want-re [args...]
         -u BF_SLUG -u BF_LEDGER -u HERDR_ENV -u TERM_PROGRAM HOME="$TMP/home" TMPDIR="$od" FAKE_MODE=$mode PATH="$TMP/bin:$PATH" \
         bash "$REVIEW_SH" --no-tab --timeout 30 "$@" 2>&1); rc=$?
   set -e
-  if [ "$rc" -eq "$want_rc" ] && printf '%s\n' "$out" | tr '\n' '~' | grep -Eq "$want_re"; then pass=$((pass + 1)); echo "ok   $name -> rc=$rc"
+  if [ "$rc" -eq "$want_rc" ] && printf '%s\n' "$out" | tr '\n' '~' | grep -Eq -e "$want_re"; then pass=$((pass + 1)); echo "ok   $name -> rc=$rc"
   else fail=$((fail + 1)); echo "FAIL $name -> want rc=$want_rc /$want_re/, got rc=$rc:"; printf '%s\n' "$out" | tail -8 | sed 's/^/       /'; fi
 }
 wt=$(big_repo cov1)
@@ -197,6 +199,16 @@ round "the same line in two files, one read -> the other is unread" "$wt" "$TMP/
 wt=$(new_repo cov8); printf 'const longEnough = 1\nx++;\nx++;\n' > "$wt/s.js"
 git -C "$wt" add -A; git -C "$wt" -c user.email=t@t -c user.name=t commit -q -m short
 round "short lines cut -> they count" "$wt" "$TMP/cov8" long-only 4 '\(2 of 4 changed lines.*NOT READ WHOLE.*~  s.js~'
+
+wt=$(new_repo cov9); { echo 'const longEnough = 1'; for i in $(seq 20); do echo 'x++;'; done; echo 'const theLastLine = 2'; } > "$wt/r.js"
+git -C "$wt" add -A; git -C "$wt" -c user.email=t@t -c user.name=t commit -q -m repeats
+round "repeated lines cut at the end -> each counts" "$wt" "$TMP/cov9" top-only 4 'NOT READ WHOLE.*~  r.js~'
+round "repeated lines cut in the middle -> each counts" "$wt" "$TMP/cov10" ends-only 4 'NOT READ WHOLE.*~  r.js~'
+round "repeated lines received -> clean" "$wt" "$TMP/cov11" clean 0 'code 100 % .*-> CLEAN'
+wt=$(big_repo cov12)
+round "finding in a round that was cut" "$wt" "$TMP/cov12" cut-finding 1 '-> 1 to address'
+round "--unread cannot clear it" "$wt" "$TMP/cov12" only-late 1 'round 1 reported 1 finding.*code 100 % .*-> 1 of earlier rounds still open' --unread
+round "a whole round clears it" "$wt" "$TMP/cov12" clean 0 'code 100 % .*over 3 round.*-> CLEAN'
 
 echo "$pass passed, $fail failed, $count cases"
 [ "$fail" -eq 0 ] && [ "$pass" -eq "$count" ]
