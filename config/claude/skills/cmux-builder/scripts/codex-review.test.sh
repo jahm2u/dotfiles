@@ -32,6 +32,8 @@ SHOWN=$(git diff origin/main...HEAD)
 case "$FAKE_MODE" in
   cut|cut-finding|empty-review|odd-review) SHOWN=$(printf '%s\n' "$SHOWN" | grep -v 'late line');;
   only-late) SHOWN=$(printf '%s\n' "$SHOWN" | grep 'late line');;
+  file-only) SHOWN=$(cat v.txt);;
+  named-file) SHOWN=$(echo v.txt; cat v.txt);;
   half-between) SHOWN=$(printf '%s\n' "$SHOWN" | awk '/x\+\+;/&&++k>10{next} {print}');;
   second-hunk) SHOWN=$(printf '%s\n' "$SHOWN" | awk '/^@@/{k++} k!=1{print}');;
   first-hunk) SHOWN=$(printf '%s\n' "$SHOWN" | awk '/^@@/&&++k==2{exit} {print}');;
@@ -214,6 +216,11 @@ round "ten of twenty repeated lines between two others -> not twenty" "$wt" "$TM
 nl=$(new_repo cov19); printf '1.0.0' > "$nl/version"; git -C "$nl" add -A; git -C "$nl" -c user.email=t@t -c user.name=t commit -q -m v
 git -C "$nl" push -q origin HEAD:main 2>/dev/null; git -C "$nl" fetch -q origin; printf '1.0.1' > "$nl/version"; git -C "$nl" -c user.email=t@t -c user.name=t commit -qam v
 round "a file without a newline at its end, received -> clean" "$nl" "$TMP/cov19" clean 0 'code 100 % \(2 of 2 .*-> CLEAN'
+pl=$(new_repo cov20); printf 'begin\nold\nend\n' > "$pl/v.txt"; git -C "$pl" add -A; git -C "$pl" -c user.email=t@t -c user.name=t commit -q -m v
+git -C "$pl" push -q origin HEAD:main 2>/dev/null; git -C "$pl" fetch -q origin; printf 'begin\nnew\nend\n' > "$pl/v.txt"; git -C "$pl" -c user.email=t@t -c user.name=t commit -qam v
+round "a file read without its diff: the name is not shown -> unread" "$pl" "$TMP/cov20" file-only 4 '\(0 of 2 '
+round "the file under its name: the removed line is missing" "$pl" "$TMP/cov20" named-file 4 "\(1 of 2 "
+round "its diff in a later round -> clean" "$pl" "$TMP/cov20" clean 0 'code 100 % \(2 of 2 .*-> CLEAN' --unread
 round "repeated lines received -> clean" "$wt" "$TMP/cov11" clean 0 'code 100 % .*-> CLEAN'
 wt=$(big_repo cov12)
 round "finding in a round that was cut" "$wt" "$TMP/cov12" cut-finding 1 '-> 1 to address'

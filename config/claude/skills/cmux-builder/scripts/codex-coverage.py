@@ -164,6 +164,7 @@ def line_results(files, outputs):
     def received_lines(name, position, hunk, equal_before):
         anchors = [i for i, (_, text) in enumerate(hunk) if len(text) >= MIN_LENGTH and count[text] == 1]
         if not anchors:
+            whole_runs = set()
             for out in outputs:
                 starts = [at for at in out.at.get(hunk[0][1], ()) if out.is_of(name, at)]
                 runs = [(at, out.run(hunk, 0, at, 1, len(hunk))) for at in starts]
@@ -171,9 +172,8 @@ def line_results(files, outputs):
                 whole = [(at, run) for at, run in runs if kept <= run]
                 unplaced = [run for at, run in whole if not out.position(at)]
                 here = [run for at, run in whole if out.position(at) == position] or unplaced[equal_before:]
-                if here:
-                    return set.union(*here)
-            return set()
+                whole_runs = whole_runs.union(*here)
+            return whole_runs
         found, best = set(), {}
         for before, i, after in zip([-1] + anchors, anchors, anchors[1:] + [len(hunk)]):
             for out in outputs:
