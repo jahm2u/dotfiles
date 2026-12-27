@@ -58,8 +58,28 @@ def record_outputs(path, session):
     return texts
 
 
+def variants(line):
+    s = line.strip()
+    return s, s[1:].strip(), re.sub(r"^(?:[^\s:]+:)?\d+[:\t -]+", "", s).strip()
+
+
+class Received:
+    def __init__(self):
+        self.lines, self.outputs, self.rounds = set(), [], 0
+
+    def add_round(self, texts):
+        self.rounds += 1
+        for text in texts:
+            lines = {v for line in text.split("\n") for v in variants(line)}
+            self.lines |= lines
+            self.outputs.append((text, lines))
+
+    def beside_name(self, name, line):
+        return any(line in lines and name in text for text, lines in self.outputs)
+
+
 def received(transcripts, home):
-    lines, rounds = set(), 0
+    got = Received()
     for path in transcripts:
         last = path == transcripts[-1]
         with open(path, errors="replace") as fh:
@@ -72,18 +92,15 @@ def received(transcripts, home):
         for record in glob.glob(os.path.join(home, "sessions", "*", "*", "*", "*.jsonl")):
             if os.path.getmtime(record) >= os.path.getctime(path) - 86400:
                 texts += record_outputs(record, session[1])
-        if not texts:
-            if not last:
-                continue
+        if texts:
+            got.add_round(texts)
+        elif last:
             raise Unmeasurable(f"no session record with an output for {session[1]} under {home}/sessions")
-        rounds += 1
-        for line in "\n".join(texts).split("\n"):
-            s = line.strip()
-            lines.update((s, s[1:].strip(), re.sub(r"^(?:[^\s:]+:)?\d+[:\t -]+", "", s).strip()))
-    return lines, rounds
+    return got
 
 
-def changed_lines(base):
+def changed_hunks(base):
+    """{file: [hunk]}, a hunk being its non-blank lines in order as (sign, text)."""
     diff = subprocess.run(
         ["git", "-c", "core.quotepath=off", "diff", "--no-ext-diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", f"{base}...HEAD"],
         check=True, capture_output=True, text=True, errors="replace").stdout
@@ -97,14 +114,41 @@ def changed_lines(base):
             name = old if line == "+++ /dev/null" else line[6:]
         elif line.startswith("@@"):
             body = True
-        elif body and line[:1] in "+-" and line[1:].strip():
-            files.setdefault(name, []).append(line[1:].strip())
-    return {f: [x for x in ls if len(x) >= MIN_LENGTH] or ls for f, ls in files.items()}
+            files.setdefault(name, []).append([])
+        elif body and line[:1] in ("+", "-", " ") and line[1:].strip():
+            files[name][-1].append((line[0], line[1:].strip()))
+    return {f: hunks for f, hunks in files.items() if any(sign != " " for h in hunks for sign, _ in h)}
 
 
-def share(files, seen):
-    total = sum(len(ls) for ls in files.values())
-    got = sum(x in seen for ls in files.values() for x in ls)
+def line_results(files, got):
+    """{file: [received?]} for every changed line. A line that is short or stands in several files
+    proves nothing by its text alone: the nearest lines of its hunk that only this file has must
+    have been received too, and without any such line an output naming the file must hold it."""
+    homes = {}
+    for name, hunks in files.items():
+        for _, text in (x for h in hunks for x in h):
+            homes.setdefault(text, set()).add(name)
+
+    def own(text):
+        return len(text) >= MIN_LENGTH and len(homes[text]) == 1
+
+    def seen(name, hunk, i):
+        text = hunk[i][1]
+        if text not in got.lines:
+            return False
+        if own(text):
+            return True
+        before = next((t for sign, t in reversed(hunk[:i]) if sign != "-" and own(t)), None)
+        after = next((t for sign, t in hunk[i + 1:] if sign != "-" and own(t)), None)
+        near = [t for t in (before, after) if t]
+        return all(t in got.lines for t in near) if near else got.beside_name(name, text)
+
+    return {name: [seen(name, h, i) for h in hunks for i, (sign, _) in enumerate(h) if sign != " "] for name, hunks in files.items()}
+
+
+def share(results):
+    total = sum(len(r) for r in results.values())
+    got = sum(sum(r) for r in results.values())
     return got, total, (100 * got // total if total else None)
 
 
@@ -115,29 +159,30 @@ def main():
     ap.add_argument("transcripts", nargs="*")
     args = ap.parse_args()
     try:
-        files = {f: ls for f, ls in changed_lines(args.base).items() if not GENERATED.search(f)}
+        files = {f: h for f, h in changed_hunks(args.base).items() if not GENERATED.search(f)}
         if not files:
             raise Unmeasurable(f"no changed line between {args.base} and HEAD outside generated files")
         if not args.transcripts:
             raise Unmeasurable("no transcript given")
-        seen, rounds = received(args.transcripts, os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"))
+        got = received(args.transcripts, os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"))
     except (Unmeasurable, OSError, subprocess.CalledProcessError) as e:
         print(f"coverage: NOT MEASURED, {e}", file=sys.stderr if args.unread else sys.stdout)
         return 2
-    tests = {f: ls for f, ls in files.items() if TEST.search(f)}
-    code = {f: ls for f, ls in files.items() if f not in tests}
+    results = line_results(files, got)
+    tests = {f: r for f, r in results.items() if TEST.search(f)}
+    code = {f: r for f, r in results.items() if f not in tests}
     judged = code or tests
-    unread = [f for f in sorted(judged) if any(x not in seen for x in judged[f])]
+    unread = [f for f in sorted(judged) if not all(judged[f])]
     if args.unread:
         print("\n".join(unread))
         return 0
-    got, total, percent = share(judged, seen)
-    whole = f"{'code' if code else 'tests only'} {percent} % ({got} of {total} changed lines, {len(judged)} files)"
+    lines, total, percent = share(judged)
+    whole = f"{'code' if code else 'tests only'} {percent} % ({lines} of {total} changed lines, {len(judged)} files)"
     beside = ""
     if code:
-        t_got, t_total, t_percent = share(tests, seen)
+        t_got, t_total, t_percent = share(tests)
         beside = f", tests {t_percent} % ({t_got} of {t_total})" if t_total else ", no tests changed"
-    print(f"coverage: Codex received {whole}{beside}, over {rounds} round(s)")
+    print(f"coverage: Codex received {whole}{beside}, over {got.rounds} round(s)")
     if percent >= MIN_SHARE:
         return 0
     print(f"NOT READ WHOLE: under {MIN_SHARE} %. Files with lines Codex did not receive:")

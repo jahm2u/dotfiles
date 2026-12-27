@@ -32,6 +32,8 @@ SHOWN=$(git diff origin/main...HEAD)
 case "$FAKE_MODE" in
   cut|cut-finding) SHOWN=$(printf '%s\n' "$SHOWN" | grep -v 'late line');;
   only-late) SHOWN=$(printf '%s\n' "$SHOWN" | grep 'late line');;
+  one-of-two) SHOWN=$(git diff origin/main...HEAD -- one.js);;
+  long-only) SHOWN=$(printf '%s\n' "$SHOWN" | grep -v 'x++;');;
   no-tests) SHOWN=$(printf '%s\n' "$SHOWN" | grep -v 'expect line');;
 esac
 # The transcript shows everything, as the real one does when the record holds a cut output.
@@ -188,6 +190,13 @@ round "no session record -> no verdict, never 100 %" "$wt" "$TMP/cov4" no-record
 round "tests not received -> share printed, no limit" "$wt" "$TMP/cov5" no-tests 0 'code 100 % .*tests 0 % \(0 of 4\).*-> CLEAN'
 wt=$(new_repo cov6); git -C "$wt" -c user.email=t@t -c user.name=t revert --no-edit HEAD >/dev/null
 round "commits whose diff is empty -> no verdict, never 100 %" "$wt" "$TMP/cov6" clean 2 'NOT MEASURED, no changed line.*-> NO VERDICT'
+
+wt=$(new_repo cov7); for f in one two; do echo 'return sharedResult;' > "$wt/$f.js"; done
+git -C "$wt" add -A; git -C "$wt" -c user.email=t@t -c user.name=t commit -q -m same
+round "the same line in two files, one read -> the other is unread" "$wt" "$TMP/cov7" one-of-two 4 'NOT READ WHOLE.*~  two.js~'
+wt=$(new_repo cov8); printf 'const longEnough = 1\nx++;\nx++;\n' > "$wt/s.js"
+git -C "$wt" add -A; git -C "$wt" -c user.email=t@t -c user.name=t commit -q -m short
+round "short lines cut -> they count" "$wt" "$TMP/cov8" long-only 4 '\(2 of 4 changed lines.*NOT READ WHOLE.*~  s.js~'
 
 echo "$pass passed, $fail failed, $count cases"
 [ "$fail" -eq 0 ] && [ "$pass" -eq "$count" ]
