@@ -30,8 +30,9 @@ printf 'OpenAI Codex v0.160.0\n--------\nworkdir: %s\nmodel: gpt-6-astra\nprovid
 printf '%s\n' "${@: -1}" > "$HOME/last-prompt"
 SHOWN=$(git diff origin/main...HEAD)
 case "$FAKE_MODE" in
-  cut|cut-finding) SHOWN=$(printf '%s\n' "$SHOWN" | grep -v 'late line');;
+  cut|cut-finding|empty-review) SHOWN=$(printf '%s\n' "$SHOWN" | grep -v 'late line');;
   only-late) SHOWN=$(printf '%s\n' "$SHOWN" | grep 'late line');;
+  src-only) SHOWN=$(git diff origin/main...HEAD -- src/a.js);;
   one-of-two) SHOWN=$(git diff origin/main...HEAD -- one.js);;
   top-only) SHOWN=$(printf '%s\n' "$SHOWN" | awk '{print} /longEnough/{n=1} n&&++k==3{exit}');;
   ends-only) SHOWN=$(printf '%s\n' "$SHOWN" | awk '/x\+\+;/&&++k>2&&k<19{next} {print}');;
@@ -45,9 +46,10 @@ if [ "$FAKE_MODE" != no-record ]; then
   SHOWN="$SHOWN" SID="$SID" python3 -c '
 import json, os
 print(json.dumps({"type": "session_meta", "payload": {"id": "sub", "parent_thread_id": os.environ["SID"]}}))
-print(json.dumps({"type": "response_item", "payload": {"type": "custom_tool_call_output", "output": os.environ["SHOWN"]}}))' > "$D/rollout-$SID.jsonl"
+print(json.dumps({"type": "response_item", "payload": {"type": "custom_tool_call_output", "output": json.dumps({"output": os.environ["SHOWN"], "exit_code": 0}) if os.environ["FAKE_MODE"] == "wrapped" else os.environ["SHOWN"]}}))' > "$D/rollout-$SID.jsonl"
 fi
 case "$FAKE_MODE" in
+  empty-review) :;;
   tracked-finding|cut-finding) printf 'Full review comments:\n\n- [P1] Off by one -- %s/README:1-1\n  The loop skips the last item.\n' "$PWD";;
   *) echo 'The change is small and correct; nothing to flag.';;
 esac
@@ -209,6 +211,27 @@ wt=$(big_repo cov12)
 round "finding in a round that was cut" "$wt" "$TMP/cov12" cut-finding 1 '-> 1 to address'
 round "--unread cannot clear it" "$wt" "$TMP/cov12" only-late 1 'round 1 reported 1 finding.*code 100 % .*-> 1 of earlier rounds still open' --unread
 round "a whole round clears it" "$wt" "$TMP/cov12" clean 0 'code 100 % .*over 3 round.*-> CLEAN'
+
+wt=$(big_repo cov13)
+round "finding, then" "$wt" "$TMP/cov13" cut-finding 1 '-> 1 to address'
+round "a whole round that fails" "$wt" "$TMP/cov13" empty-review 2 '.'
+round "--unread after both: the finding is still open" "$wt" "$TMP/cov13" clean 1 '-> 1 of earlier rounds still open' --unread
+wt=$(new_repo cov14); mkdir "$wt/src"; echo 'const sameInBoth = 1' | tee "$wt/a.js" > "$wt/src/a.js"
+git -C "$wt" add -A; git -C "$wt" -c user.email=t@t -c user.name=t commit -q -m same
+round "a.js is not credited with the diff of src/a.js" "$wt" "$TMP/cov14" src-only 4 'NOT READ WHOLE.*~  a.js~'
+round "output wrapped in JSON is decoded" "$wt" "$TMP/cov15" wrapped 0 'code 100 % .*-> CLEAN'
+count=$((count + 1))
+if python3 - "$HERE" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
+c = __import__("codex-coverage")
+cut = c.output_texts({"output": '{"output": "const first = 1;\\nconst second = 2;\\nconst thi'})
+whole = c.output_texts({"output": '{"output" : "const first = 1;\\n","exit_code":0}'})
+assert "const second = 2;" in cut[1].split("\n"), cut
+assert whole[1] == "const first = 1;\n", whole
+PY
+then pass=$((pass + 1)); echo "ok   first line of a JSON result, also when the JSON is cut"
+else fail=$((fail + 1)); echo "FAIL first line of a JSON result, also when the JSON is cut"; fi
 
 echo "$pass passed, $fail failed, $count cases"
 [ "$fail" -eq 0 ] && [ "$pass" -eq "$count" ]

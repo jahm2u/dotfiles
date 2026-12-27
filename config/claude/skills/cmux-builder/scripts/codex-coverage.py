@@ -37,10 +37,19 @@ def unescape(text):
     return re.sub(r"\\(u[0-9a-fA-F]{4}|.)", one, text)
 
 
+def wrapped_outputs(text):
+    """The "output" strings of JSON results in the text; one that is cut before its end counts as far as it goes."""
+    for m in re.finditer(r'"output"\s*:\s*"', text):
+        try:
+            yield json.decoder.scanstring(text, m.end(), False)[0]
+        except ValueError:
+            yield unescape(text[m.end():])
+
+
 def output_texts(payload):
     out = payload.get("output")
     parts = [out] if isinstance(out, str) else [x.get("text", "") for x in out or [] if isinstance(x, dict)]
-    return [unescape(p) if '"output":"' in p else p for p in parts]
+    return [t for p in parts for t in (p, *wrapped_outputs(p))]
 
 
 def record_outputs(path, session):
@@ -71,6 +80,11 @@ class Output:
         for i, line in enumerate(self.lines):
             for v in set(line):
                 self.at.setdefault(v, []).append(i)
+
+    def is_of(self, name, at):
+        """Whether line `at` belongs to the file: by the diff header above it, else by the name anywhere."""
+        header = next((line[0] for line in reversed(self.lines[:at]) if line[0].startswith("diff --git ")), self.text)
+        return re.search(rf"(?<![\w./-])(?:[ab]/)?{re.escape(name)}(?![\w/-]|\.\w)", header)
 
     def run(self, hunk, i, at, step):
         """Indexes of the hunk lines that follow i one after the other from line `at` of the output.
@@ -148,9 +162,9 @@ def line_results(files, outputs):
         if len(found) < len(hunk):
             kept = {i for i, (sign, _) in enumerate(hunk) if sign != "-"}
             for out in outputs:
-                for at in out.at.get(hunk[0][1], ()) if name in out.text else ():
+                for at in out.at.get(hunk[0][1], ()):
                     whole = out.run(hunk, 0, at, 1)
-                    if kept <= whole and len(hunk) - 1 in whole:
+                    if kept <= whole and len(hunk) - 1 in whole and out.is_of(name, at):
                         found |= whole
         return found
 
