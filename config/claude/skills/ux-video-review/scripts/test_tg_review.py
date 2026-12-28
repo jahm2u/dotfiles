@@ -1,8 +1,8 @@
-"""Tests for tg_review.py's `replies --via duda` chat field. Stdlib only, no ssh, no database:
+"""Tests for tg_review.py's `replies --via duda` chat field and its `api` command. Stdlib only, no ssh, no database:
 subprocess.run is faked with the text the remote command would print.
 
 Run: python3 -m unittest -v test_tg_review   (from this directory)"""
-import argparse, contextlib, io, json, os, sys, unittest
+import argparse, contextlib, io, json, os, subprocess, sys, tempfile, unittest, urllib.parse
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -131,6 +131,87 @@ class CmdReplies(unittest.TestCase):
         self.assertIn("[row 1, tag si, reply to #42, chat group]", lines[0])
         self.assertIn("[row 3, tag si, reply to #42, chat dm]", lines[1])
         self.assertIn("[row 5, tag si, reply to #42]", lines[2])
+
+
+class Api(unittest.TestCase):
+    TEXT = "AjudaDuda: um item\n\n\"aspas\", 'aspas', $HOME `x` & = @arquivo ção"
+
+    def run_api(self, req, stdout='{"ok":true,"result":{"message_id":7}}', side_effect=None):
+        """-> (exit code, stdout, stderr, the faked subprocess.run, logged lines)"""
+        raw = req if isinstance(req, str) else json.dumps(req)
+        ran = mock.Mock(return_value=mock.Mock(returncode=0, stdout=stdout + "\n", stderr="bot123:SECRET"),
+                        side_effect=side_effect)
+        out, err, code, logged = io.StringIO(), io.StringIO(), 0, []
+        with mock.patch.object(tg_review.subprocess, "run", ran), \
+                mock.patch.object(tg_review, "log", lambda d, t: logged.append(t)), \
+                mock.patch.object(sys, "stdin", io.StringIO(raw)), \
+                mock.patch.object(sys, "argv", ["tg_review.py", "api", "--via", "duda"]), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                tg_review.main()
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue(), err.getvalue(), ran, logged
+
+    def send(self, **params):
+        return {"method": "sendMessage", "chat": "group", "params": {"text": self.TEXT, **params}}
+
+    def test_text_travels_whole_by_stdin_only(self):
+        code, out, _, ran, logged = self.run_api(self.send(disable_notification="true"))
+        self.assertEqual(code, 0)
+        self.assertEqual(out, '{"ok":true,"result":{"message_id":7}}\n')
+        form = urllib.parse.parse_qs(ran.call_args.kwargs["input"], strict_parsing=True)
+        self.assertEqual(form, {"text": [self.TEXT], "disable_notification": ["true"]})
+        self.assertNotIn("aspas", " ".join(ran.call_args.args[0]))
+        self.assertEqual(len(logged), 1)
+
+    def test_4000_characters_are_not_cut(self):
+        req = {"method": "editMessageText", "chat": "dm", "params": {"message_id": 7, "text": "ã" * 4000}}
+        _, _, _, ran, logged = self.run_api(req)
+        form = urllib.parse.parse_qs(ran.call_args.kwargs["input"])
+        self.assertEqual((len(form["text"][0]), form["message_id"]), (4000, ["7"]))
+        self.assertTrue(ran.call_args.args[0][-1].endswith(" editMessageText dm"))
+        self.assertEqual(logged, [])
+
+    def test_a_refusal_by_telegram_is_an_answer(self):
+        no = '{"ok":false,"error_code":400,"description":"Bad Request: message to pin not found"}'
+        code, out, _, _, logged = self.run_api(self.send(), stdout=no)
+        self.assertEqual((code, out, logged), (0, no + "\n", []))
+
+    def test_no_answer_exits_1_and_repeats_nothing_remote(self):
+        late = tg_review.subprocess.TimeoutExpired("ssh", 14)
+        for kw in ({"stdout": ""}, {"stdout": "curl bot123:SECRET"}, {"stdout": "[]"}, {"side_effect": late}):
+            code, out, err, _, _ = self.run_api(self.send(), **kw)
+            self.assertEqual((code, out), (1, ""), kw)
+            self.assertNotIn("SECRET", err)
+
+    def test_everything_outside_the_contract_is_refused_before_the_network(self):
+        ok = self.send()
+        for req in ("not json", "[]", {**ok, "method": "getUpdates"}, {**ok, "method": "deleteMessage"},
+                    {**ok, "method": "sendMessage; id"}, {**ok, "chat": "-100123"}, {**ok, "chat": None},
+                    {**ok, "params": "x"}, {**ok, "extra": 1}, self.send(chat_id="1")):
+            code, out, _, ran, _ = self.run_api(req)
+            self.assertEqual((code, out, ran.call_count), (2, "", 0), req)
+
+    def test_remote_script_sends_the_body_and_picks_the_chat(self):
+        """The real remote script under a real sh, with curl and the .env file replaced."""
+        with tempfile.TemporaryDirectory() as d:
+            with open(f"{d}/env", "w") as f:
+                f.write("TELEGRAM_BOT_TOKEN='tok'\nOPS_ALERT_CHAT_ID=-5\nTELEGRAM_ADMIN_ID=\"9\"\n")
+            with open(f"{d}/curl", "w") as f:
+                f.write('#!/bin/sh\nfor a in "$@"; do echo "$a"; done; echo "body=$(cat)"\n')
+            os.chmod(f"{d}/curl", 0o755)
+            script = tg_review.DUDA_API.replace("/opt/duda/.env", f"{d}/env")
+            for chat, chat_id in (("group", "-5"), ("dm", "9")):
+                p = subprocess.run(["sh", "-c", script, "pinChatMessage", chat], input="message_id=7", text=True,
+                                   capture_output=True, env={**os.environ, "PATH": f"{d}:{os.environ['PATH']}"})
+                lines = p.stdout.splitlines()
+                self.assertIn("https://api.telegram.org/bottok/pinChatMessage", lines, p.stderr)
+                self.assertIn(f"chat_id={chat_id}", lines)
+                self.assertEqual(lines[-1], "body=message_id=7")
+            open(f"{d}/env", "w").close()
+            p = subprocess.run(["sh", "-c", script, "pinChatMessage", "dm"], input="", text=True, capture_output=True)
+            self.assertEqual((p.returncode, p.stdout.strip()), (3, "NO-DUDA-CREDS"))
 
 
 if __name__ == "__main__":
