@@ -17,6 +17,10 @@ $S text "..." --tag o6b                             # a follow-up line in the sa
 $S replies --since <utc-iso from SENT> [--wait 1800] # Jeff's replies after that, or NO-REPLY-YET
 #   --via duda (auto under ajuda-brain): the ajudaduda dev group, read from prod PG review_replies.
 #   --via baba (auto elsewhere): BabaFlow's message_cache. Never read AjudaDuda feedback via baba.
+$S api --via duda < call.json                       # one Bot API call for the org seat's pinned messages
+#   stdin {"method", "chat": "group"|"dm", "params"}; sendMessage, editMessageText, pinChatMessage, unpinChatMessage only.
+#   Prints Telegram's JSON, exit 0 for ok true and false; exit 1 = no answer. The bot keeps a DM reply only
+#   when the message it answers starts with "[tag]"; in the group it keeps every reply.
 ```
 
 **The channel follows the repo** (Jeff, 2026-10-18): in an AjudaDuda checkout it sends through

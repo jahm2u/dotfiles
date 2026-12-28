@@ -5,6 +5,7 @@
     tg_review.py text "message" [--tag o6b]                    prints: SENT <message_id> <utc-iso>
     tg_review.py replies --since <utc-iso> [--wait SECS]       prints Jeff's DMs after that time, one per line
     tg_review.py media <row id> [--out PATH]                   duda only: copies a reply's photo/video/file here
+    tg_review.py api --via duda < call.json                    duda only: one Bot API call, prints Telegram's JSON
 
 Sends through Baba's bot to Jeff's DM (the same line `seatctl tg` uses), with
 sendVideo / sendMessage only, never getUpdates (that would steal the platform bot's
@@ -13,7 +14,7 @@ the platform stores every DM to the bot. Credentials come from BabaFlow/.env and
 never printed. Both directions are appended to the org seat's run/tg.log, so the seat
 sees the thread too.
 """
-import argparse, base64, json, os, re, subprocess, sys, tempfile, time, uuid, urllib.request
+import argparse, base64, json, os, re, subprocess, sys, tempfile, time, uuid, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
 HOME = os.path.expanduser("~")
@@ -367,6 +368,72 @@ def cmd_media(a):
     print(f"MEDIA {rid} {info.get('mediaKind') or '-'} {len(got)} bytes -> {out}")
 
 
+# What the org seat's pinned messages need, and nothing else: no method that reads a chat, takes
+# the bot's updates or deletes a message.
+API_METHODS = ("sendMessage", "editMessageText", "pinChatMessage", "unpinChatMessage")
+
+# $0 = method, $1 = group|dm, stdin = the form-encoded parameters. The chat id is added here, so
+# neither it nor the token leaves CT 205. Nothing is written to disk.
+DUDA_API = "set -eu\n" + DUDA_VAL + r'''
+T=$(val TELEGRAM_BOT_TOKEN)
+if [ "$1" = dm ]; then C=$(val TELEGRAM_ADMIN_ID); else C=$(val OPS_ALERT_CHAT_ID); fi
+[ -n "$T" ] && [ -n "$C" ] || { echo NO-DUDA-CREDS; exit 3; }
+exec curl -sS --connect-timeout 5 --max-time 9 "https://api.telegram.org/bot$T/$0" \
+  --data-urlencode "chat_id=$C" --data-binary @-
+'''
+
+
+def api_form(raw):
+    """stdin's JSON -> (method, chat, form body). Exits 2 on anything outside the contract, before
+    any network call."""
+    def bad(why):
+        print(f"api: {why}", file=sys.stderr)
+        sys.exit(2)
+    try:
+        req = json.loads(raw)
+    except ValueError:
+        bad("stdin is not JSON")
+    if not isinstance(req, dict) or set(req) - {"method", "chat", "params"}:
+        bad('stdin must be {"method", "chat", "params"}')
+    method, chat, params = req.get("method"), req.get("chat"), req.get("params", {})
+    if method not in API_METHODS:
+        bad(f"method must be one of {', '.join(API_METHODS)}")
+    if chat not in ("group", "dm"):
+        bad("chat must be group or dm")
+    if not isinstance(params, dict):
+        bad("params must be an object")
+    if "chat_id" in params:
+        bad("chat_id is added on CT 205; name the chat with \"chat\"")
+    form = {k: v if isinstance(v, str) else json.dumps(v, ensure_ascii=False) for k, v in params.items()}
+    return method, chat, urllib.parse.urlencode(form)
+
+
+def cmd_api(a):
+    """One Bot API call with the Duda bot. Prints Telegram's answer unchanged and exits 0 whether it
+    says ok true or false; exits 1 only when Telegram gave no answer (a send may still have arrived)."""
+    method, chat, form = api_form(sys.stdin.read())
+    b64 = base64.b64encode(DUDA_API.encode()).decode()
+    remote = f"pct exec 205 -- sh -c \"$(echo {b64} | base64 -d)\" {method} {chat}"
+    try:
+        p = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", "mox", remote],
+                           input=form, capture_output=True, text=True, timeout=14)
+        out, why = p.stdout.strip(), f"exit {p.returncode}"
+    except subprocess.TimeoutExpired:
+        out, why = "", "no answer in 14 s"
+    try:
+        res = json.loads(out)
+        if not isinstance(res, dict) or "ok" not in res:
+            raise ValueError
+    except ValueError:
+        # The remote text is not repeated: it could carry the address with the token in it.
+        print(f"api: Telegram was not reached ({why})", file=sys.stderr)
+        sys.exit(1)
+    if res["ok"] and method == "sendMessage":
+        text = urllib.parse.parse_qs(form).get("text", [""])[0]
+        log("->", f"#{res['result']['message_id']} [duda {chat}] {text}")
+    print(out)
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -385,6 +452,9 @@ def main():
                         "message_cache. Default: picked from the current repo, like send.")
     m = sub.add_parser("media", help="duda only: copy a reply's attachment (row id from `replies`) to a local file")
     m.add_argument("id", type=int); m.add_argument("--out", help="local path (default /tmp/duda-reply-<id>.<ext>)")
+    i = sub.add_parser("api", help="duda only: one Bot API call; stdin is {\"method\", \"chat\": \"group\"|\"dm\", "
+                                   "\"params\"}, stdout is Telegram's JSON answer")
+    i.add_argument("--via", choices=["duda"], required=True)
     a = ap.parse_args()
     if getattr(a, "via", "") is None:
         top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip()
@@ -393,7 +463,7 @@ def main():
         origin = subprocess.run(["git", "config", "--get", "remote.origin.url"], capture_output=True, text=True).stdout.strip()
         a.via = "duda" if re.search(r"ajuda|duda", f"{top} {origin}", re.I) else "baba"
         print(f"via {a.via} (repo {top or '?'}, origin {origin or '?'})", file=sys.stderr)
-    {"send": cmd_send, "text": cmd_text, "replies": cmd_replies, "media": cmd_media}[a.cmd](a)
+    {"send": cmd_send, "text": cmd_text, "replies": cmd_replies, "media": cmd_media, "api": cmd_api}[a.cmd](a)
 
 
 if __name__ == "__main__":
