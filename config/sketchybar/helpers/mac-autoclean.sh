@@ -76,6 +76,25 @@ done
 # 6. Maestro test runs (logs, recordings) older than 3 days.
 find "$HOME/.maestro/tests" -mindepth 1 -maxdepth 1 -type d -mtime +3 2>/dev/null | while read -r d; do rmpath "$d"; done
 
+# 6b. Phone build leftovers, only on a Mac that has the switch file (Mini-2024; Jeff's yes 2026-12-30):
+# Gradle's unpacked libraries and named test folders in the temp dir, older than 3 days.
+# Both come back with the next build. Skipped while a Gradle build runs.
+if [ -e "$HOME/.config/mac-autoclean/build-leftovers" ]; then
+  if pgrep -f 'gradle-wrapper\.jar' >/dev/null 2>&1; then
+    log "gradle build running, transforms kept"
+  else
+    n=0
+    while IFS= read -r d; do rmpath "$d"; n=$((n + 1)); done < <(find "$HOME"/.gradle/caches/*/transforms -mindepth 1 -maxdepth 1 -type d -mtime +3 2>/dev/null)
+    log "gradle transforms older than 3 days: $n dirs"
+  fi
+  n=0; T=$(getconf DARWIN_USER_TEMP_DIR); T="${AUTOCLEAN_TMP:-$T}"
+  while IFS= read -r d; do
+    held "$d" && { log "in use, kept: $d"; continue; }
+    rmpath "$d"; n=$((n + 1))
+  done < <(find "$T" -mindepth 1 -maxdepth 1 -type d -mtime +3 \( -name 'maestro_xctest*' -o -name 'remotion-*' -o -name 'ci-reuse-*' -o -name 'job-tmpdir-test*' -o -name 'clock-shift-fixture*' -o -name 'playwright-artifacts*' \) 2>/dev/null)
+  log "test folders in the temp dir older than 3 days: $n dirs"
+fi
+
 # 7. chrome-devtools-mcp: browser caches only, never the profile (it holds logins),
 # and only while no Chrome runs on that profile.
 MCP_PROFILE="$HOME/.cache/chrome-devtools-mcp/chrome-profile"
