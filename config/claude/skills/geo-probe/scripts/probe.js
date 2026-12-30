@@ -54,9 +54,15 @@ if (!process.env.NODEMAVEN_API_KEY) {
 
 async function probe(cc) {
   // Since #3571 buildProxyConfig returns the CONNECT tunnel itself (agents + proxy:false).
-  const cfg = await proxyService.buildProxyConfig(cc);
+  // Without a session id the provider ignores the country and changes the exit on every request
+  // (measured 2026-12-30: 1 of 8 in the country asked for without one, 8 of 8 with one).
+  const cfg = await proxyService.buildProxyConfig(cc, { sessionId: Math.random().toString(36).slice(2, 10).padEnd(6, '0') });
   const tunnel = { httpAgent: cfg.httpAgent, httpsAgent: cfg.httpsAgent, proxy: false };
   if (!tunnel.httpsAgent) throw new Error('buildProxyConfig returned no httpsAgent; its shape changed again');
+  const trace = await axios.get('https://www.cloudflare.com/cdn-cgi/trace', { ...tunnel, timeout, responseType: 'text', transformResponse: [(d) => d] });
+  const exitCountry = (String(trace.data).match(/^loc=(\w+)/m) || [])[1] || 'unknown';
+  if (exitCountry !== cc.toUpperCase()) throw new Error(`the exit is in ${exitCountry}, not ${cc.toUpperCase()}: not used`);
+
   const hops = [];
   let current = url;
   let res;
@@ -91,6 +97,7 @@ async function probe(cc) {
   const body = typeof res.data === 'string' ? res.data : String(res.data || '');
   return {
     country: cc.toUpperCase(),
+    exitCountry,
     status: res.status,
     bytes: Buffer.byteLength(body, 'utf8'),
     hops: hops.length,
@@ -101,7 +108,7 @@ async function probe(cc) {
 }
 
 function report(r) {
-  console.log(`\n[${r.country}]  status=${r.status}  bytes=${r.bytes}  hops=${r.hops}  redirected=${r.redirected}`);
+  console.log(`\n[${r.country}]  exit measured in ${r.exitCountry}  status=${r.status}  bytes=${r.bytes}  hops=${r.hops}  redirected=${r.redirected}`);
   r.chain.forEach((c, i) => console.log(`   ${i + 1}. ${c}`));
   console.log(`   final: ${r.finalUrl.slice(0, 140)}`);
 }
@@ -110,7 +117,8 @@ function report(r) {
   // The exits 504 transiently on roughly half of requests, and the failure moves between
   // countries run to run — so a single attempt per exit is not a measurement. Retry until
   // the TARGET answers, and say how many attempts it took.
-  const transient = (r) => r.bytes === 0 && [502, 503, 504, 407, 429].includes(r.status);
+  // 470 is the provider's own answer ("The target's domain name could not be resolved"), with a body.
+  const transient = (r) => r.status === 470 || (r.bytes === 0 && [502, 503, 504, 407, 429].includes(r.status));
   const results = [];
   for (const cc of [country, control].filter(Boolean)) {
     let r = null;
@@ -130,11 +138,11 @@ function report(r) {
   // A proxy-level failure is NOT a response from the target. Comparing one against a
   // real response manufactures a country difference that does not exist — the exact
   // false positive this instrument exists to avoid.
-  const proxyFailed = (r) => r.bytes === 0 && [502, 503, 504, 407, 429].includes(r.status);
+  const proxyFailed = transient;
   const bad = results.filter(proxyFailed);
   if (bad.length > 0) {
     console.log('\n--- INCONCLUSIVE ---');
-    bad.forEach((r) => console.log(`${r.country}: status ${r.status} with an EMPTY body = the PROXY failed, not the target.`));
+    bad.forEach((r) => console.log(`${r.country}: status ${r.status} (${r.bytes}B) = the PROXY failed, not the target.`));
     console.log('=> This is an instrument failure. Re-run that exit; do NOT read it as a country difference.');
     return;
   }
