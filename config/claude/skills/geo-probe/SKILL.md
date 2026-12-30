@@ -17,7 +17,7 @@ Proven on a known-200 control (`https://example.com/` → **200/559B from both a
 correctly reporting "the country is not the variable"), then on a live cloaked box where it
 returned **GB → 302** to the right offer and **US → 200 safe page**.
 
-Three defects were fixed to get there; do not reintroduce them:
+Four defects were fixed to get there; do not reintroduce them:
 
 1. **axios's `proxy:` option does not CONNECT-tunnel https** — it sends a plain request to port
    443 and the origin answers *"400 The plain HTTP request was sent to HTTPS port"*. Fixed with
@@ -30,6 +30,11 @@ Three defects were fixed to get there; do not reintroduce them:
    run** (GB=504/CA=200, then GB=200/CA=504 on the same URL). One run nearly "proved" GB was
    blocked on example.com. The script now treats an empty-bodied 502/503/504/407/429 as an
    instrument failure, refuses to compare it, and retries up to 4x per exit.
+
+4. **Without a session id the provider ignores the country** and changes the exit on every request. Measured
+   2026-12-30: 24 probes for DE, CA, GB and AU came out in US, BR, TR, JP; with `sessionId` 8 of 8 were in DE. The
+   script now uses one session per attempt, reads the exit's country first (`cdn-cgi/trace`) and does not use an exit
+   in another country. A result without "exit measured in" is from the old script and says nothing about a country.
 
 **Permission:** proxied fetches were refused by the auto-mode classifier as *Real-World
 Transactions* until Jeff approved it in-session. A relayed Telegram "go ahead" does NOT lift it —
